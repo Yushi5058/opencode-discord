@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.3] - 2026-12-08
+
+### Fixed
+
+- **Elapsed time no longer survives reopening the chat.** The activity's start clock only
+  reset on an observed idle→busy transition, so closing the TUI (presence cleared by the
+  auto-clear watchdog) and coming back re-pushed the activity with the *original*
+  `sessionStart` — Discord showed hours elapsed the moment the chat was reopened. The
+  watchdog's `onAttach` now calls `rpc.resetSessionStart()`, so a client returning after a
+  real detach (`richPresence.autoClearSeconds` with zero attached clients) starts a fresh
+  viewing session. `onAttach` only ever fires on that detach→attach transition — the initial
+  attach and quick reconnects never reset the clock, and session metrics
+  (message count, files touched) are unaffected.
+
 ## [0.8.2] - 2026-10-18
 
 ### Added
