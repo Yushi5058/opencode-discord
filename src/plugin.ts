@@ -284,6 +284,13 @@ export const OpenCodeDiscordPresence: Plugin = async (ctx) => {
           onAttach: () => {
             clientDetached = false
             if (!coordinator.isOwner()) return
+            // A client returning after a real detach starts a fresh viewing
+            // session: without this the re-pushed activity keeps counting from
+            // the original sessionStart, so Discord shows hours elapsed the
+            // moment the chat is reopened. onAttach only fires after
+            // autoClearSeconds with zero attached clients, so quick reconnects
+            // (and the initial attach) never reset the clock.
+            rpc?.resetSessionStart()
             startRotationTimer()
             void pushPresence()
           },
