@@ -16,7 +16,13 @@ const MAX_RECONNECT_DELAY = 60000
 const RECONNECT_JITTER_RATIO = 0.2
 const MAX_RETRIES = 10
 const DEBOUNCE_MS = 100
-export const MIN_UPDATE_GAP_MS = 2000
+/**
+ * Minimum spacing between activity flushes. Discord accepts 5 presence updates
+ * per 20 seconds (one per 4s); the previous 2s gap allowed 10 per window, so
+ * bursts beyond the limit were silently dropped. 4s keeps us exactly at the
+ * rate limit while still coalescing every update in between.
+ */
+export const MIN_UPDATE_GAP_MS = 4000
 /**
  * Upper bound for a single awaited Discord IPC request (clearActivity, destroy).
  * @xhayper/discord-rpc has no request timeout: if Discord never answers, the

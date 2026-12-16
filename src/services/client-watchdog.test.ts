@@ -1,9 +1,14 @@
 import { beforeEach, describe, expect, test } from "bun:test"
 import {
   ClientWatchdog,
+  countAttachedClients,
   countEstablishedClients,
+  countLsofEstablished,
+  countNetstatClients,
   findListenPorts,
   type ProcNetRow,
+  parseLsofListenPorts,
+  parseNetstat,
   parseProcNet,
 } from "./client-watchdog.js"
 
@@ -291,5 +296,91 @@ describe("ClientWatchdog", () => {
     expect(stopped).toBeGreaterThan(0)
     await new Promise((resolve) => setTimeout(resolve, 10))
     expect(ticks).toBe(stopped) // no ticks after stop
+  })
+})
+
+// ─── macOS / Windows probes ──────────────────────────────────────────────────
+
+describe("macOS lsof parsing", () => {
+  const listenOutput = [
+    "COMMAND   PID USER   FD   TYPE             DEVICE SIZE/OFF NODE NAME",
+    "opencode  111 user   20u  IPv4 0x1234567890abcdef      0t0  TCP 127.0.0.1:4096 (LISTEN)",
+    "opencode  111 user   21u  IPv6 0x1234567890abcdef      0t0  TCP [::1]:4096 (LISTEN)",
+  ].join("\n")
+
+  const establishedOutput = [
+    "COMMAND   PID USER   FD   TYPE             DEVICE SIZE/OFF NODE NAME",
+    "opencode  111 user   22u  IPv4 0x1234567890abcdef      0t0  TCP 127.0.0.1:4096->127.0.0.1:50100 (ESTABLISHED)",
+    "opencode  111 user   23u  IPv4 0x1234567890abcdef      0t0  TCP 127.0.0.1:4096->127.0.0.1:50101 (ESTABLISHED)",
+    "opencode  111 user   24u  IPv4 0x1234567890abcdef      0t0  TCP 127.0.0.1:50102->127.0.0.1:443 (ESTABLISHED)",
+    "opencode  111 user   25u  IPv6 0x1234567890abcdef      0t0  TCP [::1]:4096->[::1]:50103 (ESTABLISHED)",
+  ].join("\n")
+
+  test("parses listen ports", () => {
+    expect(parseLsofListenPorts(listenOutput)).toEqual(new Set([4096, 4096]))
+    expect(parseLsofListenPorts("")).toEqual(new Set())
+  })
+
+  test("counts only established rows whose local port is a listen port", () => {
+    expect(countLsofEstablished(establishedOutput, new Set([4096]))).toBe(3)
+  })
+
+  test("dispatches to the macOS probe", async () => {
+    const exec = async (_file: string, args: string[]) =>
+      args.includes("-sTCP:LISTEN") ? listenOutput : establishedOutput
+
+    expect(await countAttachedClients("darwin", exec)).toBe(3)
+  })
+
+  test("returns null when the process has no listen socket", async () => {
+    const exec = async () => ""
+    expect(await countAttachedClients("darwin", exec)).toBeNull()
+  })
+})
+
+describe("Windows netstat parsing", () => {
+  const pid = process.pid
+  const output = [
+    "Active Connections",
+    "",
+    "  Proto  Local Address          Foreign Address        State           PID",
+    `  TCP    0.0.0.0:4096           0.0.0.0:0              LISTENING       ${pid}`,
+    `  TCP    127.0.0.1:4096         127.0.0.1:50100        ESTABLISHED     ${pid}`,
+    `  TCP    127.0.0.1:4096         127.0.0.1:50101        ESTABLISHED     ${pid}`,
+    `  TCP    127.0.0.1:50200        127.0.0.1:443          ESTABLISHED     ${pid}`,
+    "  TCP    127.0.0.1:53000        127.0.0.1:4096         ESTABLISHED     999",
+  ].join("\r\n")
+
+  test("parses rows and ignores headers", () => {
+    const rows = parseNetstat(output)
+    expect(rows).toHaveLength(5)
+    expect(rows[0]).toEqual({ localPort: 4096, state: "LISTENING", pid })
+    expect(rows[4]).toEqual({ localPort: 53000, state: "ESTABLISHED", pid: 999 })
+  })
+
+  test("counts established rows owned by the process on its listen ports", () => {
+    expect(countNetstatClients(parseNetstat(output), pid)).toBe(2)
+  })
+
+  test("dispatches to the Windows probe", async () => {
+    const exec = async () => output
+    expect(await countAttachedClients("win32", exec)).toBe(2)
+  })
+
+  test("returns null when netstat has no listen socket for this process", async () => {
+    const exec = async () => "Active Connections\r\n"
+    expect(await countAttachedClients("win32", exec)).toBeNull()
+  })
+})
+
+describe("unsupported platforms", () => {
+  test("returns null without probing", async () => {
+    let called = false
+    const exec = async () => {
+      called = true
+      return ""
+    }
+    expect(await countAttachedClients("freebsd", exec)).toBeNull()
+    expect(called).toBe(false)
   })
 })
