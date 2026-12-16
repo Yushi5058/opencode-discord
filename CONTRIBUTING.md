@@ -117,6 +117,20 @@ describe("myFunction", () => {
 - Edge cases should be covered
 - Aim for >80% coverage on new code
 
+## Branching
+
+Never commit directly to `main`. Fetch and fast-forward it, then branch:
+
+```bash
+git checkout main && git pull
+git checkout -b feat/short-desc    # or fix/…, docs/…, chore/…
+```
+
+One logical change per branch. Push it to both hosts (`git push -u origin <branch>`;
+the remote is configured with a GitHub push mirror). After the squash merge on
+Codeberg, delete the branch locally and on both hosts — `main` is the only
+permanent branch.
+
 ## Commit Guidelines
 
 This project follows [Conventional Commits](https://www.conventionalcommits.org/).
@@ -160,15 +174,17 @@ test(utils): add edge case tests for formatTokens
 1. Ensure all tests pass: `bun test`
 2. Ensure type checking passes: `bun run typecheck`
 3. Ensure linting passes: `bun run lint`
-4. Update documentation if needed
-5. Add tests for new functionality
+4. Build succeeds: `bun run build`
+5. Update documentation if needed
+6. Add tests for new functionality
 
 ### PR Guidelines
 
+- Open the PR on Codeberg (source of truth); push the same branch to the GitHub mirror
 - Keep PRs focused on a single change
-- Write a clear description of what changed and why
+- Write a clear description of what changed and why, plus verification commands
 - Link related issues
-- Request review from maintainers
+- Delete the branch after merge; only `main` stays
 
 ### PR Template
 

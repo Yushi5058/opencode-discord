@@ -36,6 +36,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Contributor metadata cleaned up.** `package.json` no longer lists
+  contributors from the upstream project; prior work is credited in the README
+  [Credits](#credits) section, which now covers Puri12 and the original
+  project's contributors.
+- **Branch workflow documented.** One branch per fix/chore/feature; branches are
+  deleted after merge so `main` is the only permanent branch.
 - **Rate-limit aware updates.** Presence flushes are now spaced at 4 seconds
   (Discord allows 5 updates per 20 seconds) instead of 2, so bursts no longer
   exceed the limit and get silently dropped. Trailing updates are still
