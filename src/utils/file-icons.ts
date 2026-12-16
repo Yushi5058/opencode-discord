@@ -35,12 +35,23 @@ function getExtension(filePath: string): string {
   return basename.slice(lastDot + 1).toLowerCase()
 }
 
-export function getFileIconKey(filePath: string, language?: string): string {
+export function getFileIconKey(
+  filePath: string,
+  language?: string,
+  customMap?: Record<string, string>,
+): string {
   const normalizedLanguage = language?.trim().toLowerCase()
-  if (normalizedLanguage && LANGUAGE_ICON_MAP[normalizedLanguage]) {
-    return LANGUAGE_ICON_MAP[normalizedLanguage]
+  if (normalizedLanguage) {
+    const custom = customMap?.[normalizedLanguage]?.trim()
+    if (custom) return custom
+    if (LANGUAGE_ICON_MAP[normalizedLanguage]) {
+      return LANGUAGE_ICON_MAP[normalizedLanguage]
+    }
   }
 
   const extension = getExtension(filePath)
+  const customExtension = customMap?.[extension]?.trim()
+  if (customExtension) return customExtension
+
   return EXTENSION_ICON_MAP[extension] ?? GENERIC_FILE_ICON
 }
