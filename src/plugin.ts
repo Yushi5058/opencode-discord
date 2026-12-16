@@ -3,6 +3,7 @@ import { homedir, hostname } from "node:os"
 import type { Plugin } from "@opencode-ai/plugin"
 import { getConfig } from "./config.js"
 import { loadConfigFile } from "./config-loader.js"
+import { IdleScheduler } from "./lifecycle/idle-scheduler.js"
 import { buildInstancesDir, createOwnershipHandler } from "./lifecycle/ownership-handler.js"
 import { createRecapScheduler, type RecapScheduler } from "./lifecycle/recap-scheduler.js"
 import { createRotationTicker } from "./lifecycle/rotation-ticker.js"
@@ -205,6 +206,14 @@ export const OpenCodeDiscordPresence: Plugin = async (ctx) => {
     )
   }
 
+  const idleScheduler = new IdleScheduler({
+    delayMs: config.richPresence.idleAfterSeconds * 1000,
+    onIdle: () => {
+      snapshot = presenceReducer(snapshot, updateIdle(true))
+      void pushPresence()
+    },
+  })
+
   const startRotationTimer = () => {
     if (rotationTimer) clearInterval(rotationTimer)
     const intervalMs = config.richPresence.rotationIntervalSeconds * 1000
@@ -236,6 +245,7 @@ export const OpenCodeDiscordPresence: Plugin = async (ctx) => {
   }
 
   const exitIdleIfNeeded = async () => {
+    idleScheduler.cancel()
     if (snapshot.idle) {
       snapshot = presenceReducer(snapshot, updateIdle(false))
     }
@@ -322,6 +332,7 @@ export const OpenCodeDiscordPresence: Plugin = async (ctx) => {
     releasePrimaryPluginInstance()
     ownershipHandler.cancelPending()
     cancelPendingRecap()
+    idleScheduler.stop()
     clientWatchdog?.stop()
     coordinator.stop()
     stopRotationTimer()
@@ -481,8 +492,7 @@ export const OpenCodeDiscordPresence: Plugin = async (ctx) => {
               snapshot,
               updateIdentity({ agent: lastAgent || snapshot.identity.agent }),
             )
-            snapshot = presenceReducer(snapshot, updateIdle(true))
-            await pushPresence()
+            idleScheduler.schedule()
           }
         } else if (statusType === "busy") {
           const { wasIdle } = orchestrator.markBusy(sessionID)
@@ -578,8 +588,7 @@ export const OpenCodeDiscordPresence: Plugin = async (ctx) => {
           if (lastAgent) {
             snapshot = presenceReducer(snapshot, updateIdentity({ agent: lastAgent }))
           }
-          snapshot = presenceReducer(snapshot, updateIdle(true))
-          await pushPresence()
+          idleScheduler.schedule()
         }
         return
       }

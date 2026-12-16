@@ -26,8 +26,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `richPresence.assets.overrides` replaces the large image per card.
 - **Explicit IPC path.** `richPresence.ipcPath` overrides Discord IPC
   auto-discovery for non-standard Discord installs.
+- **Idle grace period.** `richPresence.idleAfterSeconds` (default `0`, max
+  `3600`) delays the idle card after the last session finishes; any new
+  activity cancels the pending transition.
+- **Cross-platform auto-clear.** The client watchdog now also works on macOS
+  (`lsof -p <pid>`) and Windows (`netstat -ano -p tcp`), not just Linux procfs.
+  Unsupported platforms remain inert, and "no listen socket in this process"
+  is still treated as unknown rather than zero clients.
 
 ### Changed
+
+- **Rate-limit aware updates.** Presence flushes are now spaced at 4 seconds
+  (Discord allows 5 updates per 20 seconds) instead of 2, so bursts no longer
+  exceed the limit and get silently dropped. Trailing updates are still
+  coalesced, so the latest state always wins.
 
 - **Repository moved to `opencode-discord`.** Codeberg
   ([`yushi_61/opencode-discord`](https://codeberg.org/yushi_61/opencode-discord)) is now the
