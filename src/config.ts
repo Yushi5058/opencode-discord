@@ -1,9 +1,15 @@
-import type {
-  DiscordPresenceOptions,
-  Language,
-  PresenceConfig,
-  RichPresenceOptions,
+import {
+  type DiscordPresenceOptions,
+  type Language,
+  PRESENCE_CARDS,
+  type PresenceAssetConfig,
+  type PresenceButtonConfig,
+  type PresenceConfig,
+  type PresenceTemplateConfig,
+  type RichPresenceOptions,
+  TEMPLATE_FIELDS,
 } from "./types/index.js"
+import { MAX_BUTTONS, sanitizeButton } from "./utils/discord-limits.js"
 
 type CompatibleDiscordPresenceOptions = DiscordPresenceOptions & {
   discordPresence?: {
@@ -12,6 +18,18 @@ type CompatibleDiscordPresenceOptions = DiscordPresenceOptions & {
 }
 
 export const DEFAULT_CLIENT_ID = "1466770544748662819"
+
+/** Default link button shipped with every activity. */
+export const DEFAULT_BUTTONS: PresenceButtonConfig[] = [
+  {
+    label: "View on Codeberg",
+    url: "https://codeberg.org/yushi_61/opencode-discord",
+  },
+]
+
+/** Discord's hard limits for activity buttons. */
+
+const CARD_KEYS = PRESENCE_CARDS
 
 /** Default rotation interval in seconds. Must be within 10-60 range. */
 export const DEFAULT_ROTATION_INTERVAL_SECONDS = 20
@@ -31,6 +49,9 @@ export const DEFAULT_AUTO_CLEAR_SECONDS = 8
 
 /** Upper bound for autoClearSeconds (one hour). */
 export const MAX_AUTO_CLEAR_SECONDS = 3600
+
+/** Upper bound for idleAfterSeconds (one hour). */
+export const MAX_IDLE_AFTER_SECONDS = 3600
 
 /**
  * Clamps and parses the auto-clear delay safely.
@@ -73,6 +94,116 @@ function parseRotationInterval(raw?: number): number {
 }
 
 /**
+ * Validates an explicit Discord IPC path: non-empty, bounded, and free of NUL
+ * bytes. Auto-discovery still applies when this is undefined.
+ */
+function parseIpcPath(raw: unknown): string | undefined {
+  const value = asNonEmptyString(raw)
+  if (!value) return undefined
+  if (value.length > 1024 || value.includes("\0")) return undefined
+  return value
+}
+
+/**
+ * Clamps and parses the idle delay safely. `0` shows the idle card
+ * immediately (the pre-0.9 behavior); negatives fall back to 0.
+ */
+function parseIdleAfterSeconds(raw?: number): number {
+  if (typeof raw !== "number" || !Number.isFinite(raw)) return 0
+  const rounded = Math.round(raw)
+  if (rounded < 0) return 0
+  if (rounded > MAX_IDLE_AFTER_SECONDS) return MAX_IDLE_AFTER_SECONDS
+  return rounded
+}
+
+function asNonEmptyString(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  const trimmed = value.trim()
+  return trimmed.length > 0 ? trimmed : undefined
+}
+
+function parseTemplateFields(source: Record<string, unknown>): PresenceTemplateConfig {
+  const parsed: PresenceTemplateConfig = {}
+  for (const field of TEMPLATE_FIELDS) {
+    const value = asNonEmptyString(source[field])
+    if (value !== undefined) parsed[field] = value
+  }
+  return parsed
+}
+
+function parseTemplateOverrides(raw: unknown): PresenceTemplateConfig["overrides"] | undefined {
+  if (raw == null || typeof raw !== "object") return undefined
+  const parsed: NonNullable<PresenceTemplateConfig["overrides"]> = {}
+  for (const card of CARD_KEYS) {
+    const entry = (raw as Record<string, unknown>)[card]
+    if (entry == null || typeof entry !== "object") continue
+    const parsedEntry = parseTemplateFields(entry as Record<string, unknown>)
+    if (Object.keys(parsedEntry).length > 0) parsed[card] = parsedEntry
+  }
+  return Object.keys(parsed).length > 0 ? parsed : undefined
+}
+
+function parseTemplates(raw: unknown): PresenceTemplateConfig {
+  if (raw == null || typeof raw !== "object") return {}
+  const source = raw as Record<string, unknown>
+  const parsed = parseTemplateFields(source)
+  const overrides = parseTemplateOverrides(source.overrides)
+  if (overrides) parsed.overrides = overrides
+  return parsed
+}
+
+function parseButtonEntry(entry: unknown): PresenceButtonConfig | undefined {
+  return sanitizeButton(entry)
+}
+
+/**
+ * Parses and validates link buttons. Malformed entries are dropped instead of
+ * failing the whole config; an explicitly empty array disables buttons.
+ */
+function parseButtons(raw: unknown): PresenceButtonConfig[] {
+  if (raw === undefined) return DEFAULT_BUTTONS
+  if (!Array.isArray(raw)) return DEFAULT_BUTTONS
+
+  const buttons: PresenceButtonConfig[] = []
+  for (const entry of raw) {
+    if (buttons.length >= MAX_BUTTONS) break
+    const button = parseButtonEntry(entry)
+    if (button) buttons.push(button)
+  }
+  return buttons
+}
+
+function parseFileIcons(raw: unknown): Record<string, string> {
+  if (raw == null || typeof raw !== "object") return {}
+  const fileIcons: Record<string, string> = {}
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    const asset = asNonEmptyString(value)
+    const name = asNonEmptyString(key)
+    if (name && asset) fileIcons[name.toLowerCase()] = asset
+  }
+  return fileIcons
+}
+
+function parseAssetOverrides(raw: unknown): PresenceAssetConfig["overrides"] | undefined {
+  if (raw == null || typeof raw !== "object") return undefined
+  const overrides: NonNullable<PresenceAssetConfig["overrides"]> = {}
+  for (const card of CARD_KEYS) {
+    const asset = asNonEmptyString((raw as Record<string, unknown>)[card])
+    if (asset) overrides[card] = asset
+  }
+  return Object.keys(overrides).length > 0 ? overrides : undefined
+}
+
+function parseAssetConfig(raw: unknown): PresenceAssetConfig {
+  if (raw == null || typeof raw !== "object") return {}
+  const source = raw as Record<string, unknown>
+  const parsed: PresenceAssetConfig = { fileIcons: parseFileIcons(source.fileIcons) }
+  const overrides = parseAssetOverrides(source.overrides)
+  if (overrides) parsed.overrides = overrides
+  return parsed
+}
+
+/**
  * Parses rich presence options with safe defaults.
  * Omitted keys receive safe defaults so partial configs are always safe.
  */
@@ -85,6 +216,11 @@ function parseRichPresenceOptions(raw?: Partial<RichPresenceOptions>): RichPrese
       diagnostics: { errorsOnly: true },
       mainAgentOnly: false,
       autoClearSeconds: DEFAULT_AUTO_CLEAR_SECONDS,
+      idleAfterSeconds: 0,
+      templates: {},
+      buttons: DEFAULT_BUTTONS,
+      assets: { fileIcons: {}, overrides: {} },
+      ipcPath: undefined,
     }
   }
   return {
@@ -96,6 +232,11 @@ function parseRichPresenceOptions(raw?: Partial<RichPresenceOptions>): RichPrese
     },
     mainAgentOnly: asBoolean(raw.mainAgentOnly) ?? false,
     autoClearSeconds: parseAutoClearSeconds(raw.autoClearSeconds),
+    idleAfterSeconds: parseIdleAfterSeconds(raw.idleAfterSeconds),
+    templates: parseTemplates(raw.templates),
+    buttons: parseButtons(raw.buttons),
+    assets: parseAssetConfig(raw.assets),
+    ipcPath: parseIpcPath(raw.ipcPath),
   }
 }
 

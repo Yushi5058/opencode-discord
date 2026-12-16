@@ -1,4 +1,10 @@
 import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test"
+import { getConfig } from "../config"
+import {
+  createInitialPresenceState,
+  presenceReducer,
+  updateIdentity,
+} from "../state/presence-state"
 
 // ─── Mock Client ───────────────────────────────────────────────────────────────
 
@@ -47,6 +53,28 @@ function createMockClient(events: string[] = []): MockClient {
   }
 
   return client
+}
+
+/** Shared fake timer harness for the customization tests. */
+function createFakeTimers() {
+  const timers = new Map<number, () => void>()
+  let timerId = 0
+  const setTimeoutImpl = (fn: () => void) => {
+    const id = ++timerId
+    timers.set(id, fn)
+    return id
+  }
+  const clearTimeoutImpl = (id: number) => {
+    timers.delete(id)
+  }
+  return {
+    setTimeoutImpl,
+    clearTimeoutImpl,
+    flush() {
+      for (const fn of [...timers.values()]) fn()
+      timers.clear()
+    },
+  }
 }
 
 const constructedClients: MockClient[] = []
@@ -836,5 +864,154 @@ describe("DiscordRPCService basics", () => {
     const svc = new DiscordRPCService("fake-id")
     await svc.disconnect()
     expect(svc.isConnected()).toBe(false)
+  })
+})
+
+describe("DiscordRPCService presentation customization", () => {
+  test("uses configured buttons", () => {
+    const timers = createFakeTimers()
+    const client = createMockClient()
+    const rpc = new DiscordRPCService("123", {
+      buttons: [{ label: "Docs", url: "https://example.com/docs" }],
+    })
+    // @ts-expect-error — test injection
+    rpc._overrideClient(client)
+    rpc._setConnected(true)
+    rpc._setTimerImpl(
+      timers.setTimeoutImpl as unknown as typeof setTimeout,
+      timers.clearTimeoutImpl as unknown as typeof clearTimeout,
+    )
+
+    rpc.setPresence("details", "state")
+    timers.flush()
+
+    expect(client.user.setActivityCalls[0].args[0]).toMatchObject({
+      buttons: [{ label: "Docs", url: "https://example.com/docs" }],
+    })
+  })
+
+  test("omits buttons when the configured list is empty", () => {
+    const timers = createFakeTimers()
+    const client = createMockClient()
+    const rpc = new DiscordRPCService("123", { buttons: [] })
+    // @ts-expect-error — test injection
+    rpc._overrideClient(client)
+    rpc._setConnected(true)
+    rpc._setTimerImpl(
+      timers.setTimeoutImpl as unknown as typeof setTimeout,
+      timers.clearTimeoutImpl as unknown as typeof clearTimeout,
+    )
+
+    rpc.setPresence("details", "state")
+    timers.flush()
+
+    expect(
+      (client.user.setActivityCalls[0].args[0] as { buttons?: unknown }).buttons,
+    ).toBeUndefined()
+  })
+
+  test("applies templates with workspace context to snapshot presence", async () => {
+    const timers = createFakeTimers()
+    const client = createMockClient()
+    const rpc = new DiscordRPCService("123", {
+      workspace: { project: "dotfiles", branch: "main" },
+    })
+    // @ts-expect-error — test injection
+    rpc._overrideClient(client)
+    rpc._setConnected(true)
+    rpc._setTimerImpl(
+      timers.setTimeoutImpl as unknown as typeof setTimeout,
+      timers.clearTimeoutImpl as unknown as typeof clearTimeout,
+    )
+
+    const state = presenceReducer(createInitialPresenceState(), updateIdentity({ agent: "Claude" }))
+    const opts = getConfig({
+      richPresence: {
+        templates: {
+          details: "{agent} on {project}",
+          state: "{branch}",
+        },
+      },
+    }).richPresence
+
+    await rpc.setPresenceFromSnapshot(state, opts, 0, "en")
+    timers.flush()
+
+    expect(client.user.setActivityCalls[0].args[0]).toMatchObject({
+      details: "Claude on dotfiles",
+      state: "main",
+    })
+  })
+
+  test("passes a custom IPC path to the Discord client", async () => {
+    const rpc = new DiscordRPCService("123", { ipcPath: "/tmp/custom-discord-ipc" })
+    void rpc.connect()
+
+    const options = MockDiscordClient.mock.calls[0][0] as {
+      transport?: { type?: string; pathList?: Array<{ format: () => string }> }
+    }
+    expect(options.transport?.type).toBe("ipc")
+    expect(options.transport?.pathList?.[0]?.format()).toBe("/tmp/custom-discord-ipc")
+  })
+})
+
+describe("DiscordRPCService workspace refresh", () => {
+  test("re-reads workspace context on every push", async () => {
+    const timers = createFakeTimers()
+
+    let branch = "main"
+    const client = createMockClient()
+    const rpc = new DiscordRPCService("123", {
+      workspace: () => ({ project: "dotfiles", branch }),
+    })
+    // @ts-expect-error — test injection
+    rpc._overrideClient(client)
+    rpc._setConnected(true)
+    rpc._setTimerImpl(
+      timers.setTimeoutImpl as unknown as typeof setTimeout,
+      timers.clearTimeoutImpl as unknown as typeof clearTimeout,
+    )
+
+    const opts = getConfig({ richPresence: { templates: { state: "{branch}" } } }).richPresence
+    const snapshot = createInitialPresenceState()
+
+    await rpc.setPresenceFromSnapshot(snapshot, opts, 0)
+    timers.flush()
+    branch = "feat/templates"
+    await rpc.setPresenceFromSnapshot(snapshot, opts, 0)
+    timers.flush()
+
+    expect(client.user.setActivityCalls[0].args[0]).toMatchObject({ state: "main" })
+    expect(client.user.setActivityCalls[1].args[0]).toMatchObject({ state: "feat/templates" })
+  })
+})
+
+describe("DiscordRPCService button sanitization", () => {
+  test("drops invalid schemes and caps the list at two buttons", () => {
+    const timers = createFakeTimers()
+    const client = createMockClient()
+    const rpc = new DiscordRPCService("123", {
+      buttons: [
+        { label: "Bad", url: "javascript:alert(1)" },
+        { label: "One", url: "https://example.com/1" },
+        { label: "Two", url: "https://example.com/2" },
+        { label: "Three", url: "https://example.com/3" },
+      ],
+    })
+    // @ts-expect-error — test injection
+    rpc._overrideClient(client)
+    rpc._setConnected(true)
+    rpc._setTimerImpl(
+      timers.setTimeoutImpl as unknown as typeof setTimeout,
+      timers.clearTimeoutImpl as unknown as typeof clearTimeout,
+    )
+
+    rpc.setPresence("details", "state")
+    timers.flush()
+
+    expect((client.user.setActivityCalls[0].args[0] as { buttons: unknown }).buttons).toEqual([
+      { label: "One", url: "https://example.com/1" },
+      { label: "Two", url: "https://example.com/2" },
+    ])
   })
 })

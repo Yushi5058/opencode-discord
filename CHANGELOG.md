@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Workspace and git context.** The plugin reads `.git` directly (no `git`
+  binary, no subprocess) to expose `{project}`, `{repo}`, and `{branch}` to
+  presence templates. Worktrees and detached HEAD (short hash) are supported.
+- **Template engine.** `richPresence.templates` renders `details`, `state`,
+  `largeImageText`, and `smallImageText` from `{agent}`, `{model}`, `{file}`,
+  `{lang}`, `{project}`, `{repo}`, `{branch}`, `{prompts}`, `{files}`,
+  `{todos}`, `{task}`, and `{status}`, with per-card overrides for `recap`,
+  `error`, `idle`, `complete`, `file`, `task`, `warn`, and `stats`. Missing
+  variables collapse cleanly instead of leaving dangling separators.
+- **Custom buttons.** `richPresence.buttons` accepts up to two `{label, url}`
+  entries (HTTP(S) only, Discord length limits enforced). An empty array
+  disables buttons.
+- **Custom assets.** `richPresence.assets.fileIcons` maps languages or file
+  extensions to your own Discord app asset keys, and
+  `richPresence.assets.overrides` replaces the large image per card.
+- **Explicit IPC path.** `richPresence.ipcPath` overrides Discord IPC
+  auto-discovery for non-standard Discord installs.
+
 ### Changed
 
 - **Repository moved to `opencode-discord`.** Codeberg

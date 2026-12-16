@@ -40,6 +40,7 @@ import {
   saveSessionMetrics,
 } from "./utils/session-persistence.js"
 import { getToolLabel } from "./utils/tool-label.js"
+import { createWorkspaceProvider } from "./utils/workspace.js"
 
 interface ToolExecuteInput {
   tool: string
@@ -94,9 +95,13 @@ export const OpenCodeDiscordPresence: Plugin = async (ctx) => {
   if (!isPrimaryPluginInstance()) return {}
 
   const instanceId = randomUUID()
+  const workspaceProvider = createWorkspaceProvider(ctx.directory)
 
   let rpc: DiscordRPCService | null = new DiscordRPCService(config.clientId, {
     debug: config.debug,
+    buttons: config.richPresence.buttons,
+    ipcPath: config.richPresence.ipcPath,
+    workspace: workspaceProvider,
   })
   let snapshot = createInitialPresenceState()
 

@@ -31,6 +31,10 @@ Display your current OpenCode session status in Discord Rich Presence. Show whic
 
 - **Real-time agent display** - Shows which AI agent (Claude, Prometheus, etc.) you're currently using
 - **Model information** - Displays the active model (Claude Sonnet, GPT-4, etc.)
+- **Project & branch context** - Shows the repository name and current git branch (detected from `.git`, no `git` binary needed)
+- **Template engine** - Customize `details`, `state`, and image text with `{agent}`, `{file}`, `{project}`, `{branch}`, `{prompts}`, and more, including per-card overrides
+- **Custom buttons & assets** - Up to two link buttons, custom file-type icons, and per-card artwork overrides
+- **Explicit IPC path** - Override Discord IPC auto-discovery (native / Snap / Flatpak)
 - **Discord elapsed timer** - Presence includes a Discord start timestamp so elapsed coding time appears in the client timer UI
 - **Localization** - English (default) and Korean (`language: "ko"`), with correct particle selection for agent names
 - **Idle detection** - Automatically shows when you're taking a break
@@ -172,9 +176,67 @@ OPENCODE_DISCORD_DEBUG=true
 | `richPresence.rotationIntervalSeconds` | `number` | `20` | How often informational cards rotate (10–60 seconds) |
 | `richPresence.mainAgentOnly` | `boolean` | `false` | When `true`, only `chat.message` events from the **main** session (root, no `parentID`) update Discord presence; sub-agent / task sessions are filtered out so a background planner or explore agent does not flicker the user's profile. When `false`, every chat.message overwrites presence — last writer wins, but the orchestrator still tracks busy/idle across all sessions so the "idle" text appears only when every tracked session reports idle. |
 | `richPresence.autoClearSeconds` | `number` | `8` | Seconds with **zero attached OpenCode clients** (TUI / web / desktop) before the Discord activity is cleared. Quitting the TUI closes its event-stream connection to the background service; this watchdog notices and clears presence ~this-many seconds later (plus a ≤2s poll interval) instead of leaving it stale forever. `0` disables. Requires Linux procfs — inert on macOS/Windows (see [limitations](#limitations)). |
+| `richPresence.idleAfterSeconds` | `number` | `0` | Delay before the idle card is shown after the last session goes idle. `0` shows it immediately; activity cancels a pending idle card. |
+| `richPresence.templates` | `object` | `{}` | Field templates with `{variable}` placeholders and per-card `overrides` — see [Templates, buttons, assets, and IPC path](#templates-buttons-assets-and-ipc-path). |
+| `richPresence.buttons` | `array` | Codeberg link | Up to two link buttons (`{ label, url }`). Empty array disables buttons. |
+| `richPresence.assets.fileIcons` | `object` | `{}` | Extension/language → Discord asset key map. |
+| `richPresence.assets.overrides` | `object` | `{}` | Card → large image key override. |
+| `richPresence.ipcPath` | `string` | auto | Explicit Discord IPC path; auto-discovery covers native, Snap, and Flatpak. |
 | `richPresence.diagnostics.errorsOnly` | `boolean` | `true` | Reserved for future/external diagnostics integrations; inactive with current OpenCode plugin API v1 |
 
 For backward compatibility, the parser also accepts `discordPresence.applicationId`, but new configs should use the top-level `applicationId` shown above.
+
+### Templates, buttons, assets, and IPC path
+
+Every activity field can be rendered from a template. Unknown variables render
+as an empty string, and dangling `•` separators are dropped, so templates stay
+clean outside a git repository:
+
+```json
+{
+  "richPresence": {
+    "templates": {
+      "details": "{agent} on {project}",
+      "state": "{branch} • {file}",
+      "overrides": {
+        "idle": { "details": "{agent} is away", "state": "{status}" }
+      }
+    }
+  }
+}
+```
+
+Available variables: `{agent}`, `{model}`, `{file}`, `{lang}`, `{project}`,
+`{repo}`, `{branch}`, `{prompts}`, `{files}`, `{todos}`, `{task}`, `{status}`.
+`overrides` accepts a card key: `recap`, `error`, `idle`, `complete`, `file`,
+`task`, `warn`, `stats`.
+
+```json
+{
+  "richPresence": {
+    "buttons": [
+      { "label": "My site", "url": "https://example.com" }
+    ],
+    "assets": {
+      "fileIcons": { "py": "python-custom", "rs": "rust-custom" },
+      "overrides": { "idle": "my-idle-art", "stats": "my-stats-art" }
+    },
+    "ipcPath": "/run/user/1000/discord-ipc-0"
+  }
+}
+```
+
+- `buttons` — max two, `http(s)` URLs, label ≤ 32 chars. An empty array
+  disables buttons; omit the key to keep the default Codeberg button.
+- `assets.fileIcons` — maps a language name or file extension (lowercase) to a
+  Discord application asset key. Upload those assets to your own app first.
+- `assets.overrides` — replaces the large image for a card.
+- `ipcPath` — explicit Discord IPC socket/named pipe. By default the client
+  auto-discovers Discord's path (native, Snap, and Flatpak layouts).
+
+Project and branch detection reads `.git` directly — no `git` binary or
+subprocess is required. Worktrees (`.git` file) and detached HEAD (short hash)
+are supported.
 
 ### Where the plugin reads from
 
