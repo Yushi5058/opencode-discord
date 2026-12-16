@@ -13,6 +13,11 @@ Nothing yet.
 
 ### Changed
 
+- **`repository.url` now points at the GitHub mirror.** npm validates the
+  provenance bundle against the repository that produced it, and only GitHub
+  Actions can mint the OIDC token, so publishing from the mirror failed with
+  `E422: Failed to validate repository information`. `homepage` and `bugs` still
+  point at Codeberg, the source of truth.
 - **Version bump only.** No runtime changes. The `0.8.5` release was tagged on the
   previous commit, so the trusted-publishing workflow checked out `0.8.4` and npm
   rejected the publish as a duplicate; the release is re-cut from this commit.
