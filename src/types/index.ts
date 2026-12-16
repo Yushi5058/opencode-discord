@@ -12,6 +12,58 @@ export interface RichPresenceDiagnosticsConfig {
 }
 
 /**
+ * Card identifiers used by template/asset overrides. Mirrors the precedence
+ * engine in utils/activity-rotation.ts.
+ */
+export const PRESENCE_CARDS = [
+  "recap",
+  "error",
+  "idle",
+  "complete",
+  "file",
+  "task",
+  "warn",
+  "stats",
+] as const
+
+export type PresenceCard = (typeof PRESENCE_CARDS)[number]
+
+/** Ordered field names supported by presence templates. */
+export const TEMPLATE_FIELDS = ["details", "state", "largeImageText", "smallImageText"] as const
+
+/**
+ * Optional string templates for activity fields. Every template supports the
+ * `{variable}` placeholders listed in the README; unknown variables render as
+ * an empty string and empty `•` segments are dropped.
+ *
+ * `overrides` lets a specific card use its own templates on top of the global
+ * ones (e.g. a different idle line).
+ */
+export interface PresenceTemplateConfig {
+  details?: string
+  state?: string
+  largeImageText?: string
+  smallImageText?: string
+  overrides?: Partial<Record<PresenceCard, PresenceTemplateConfig>>
+}
+
+/** Discord Rich Presence link button (max two per activity). */
+export interface PresenceButtonConfig {
+  label: string
+  url: string
+}
+
+/**
+ * Custom asset mapping. `fileIcons` maps a language name or file extension to
+ * a Discord application asset key; `overrides` replaces the large image of a
+ * specific card.
+ */
+export interface PresenceAssetConfig {
+  fileIcons?: Record<string, string>
+  overrides?: Partial<Record<PresenceCard, string>>
+}
+
+/**
  * Rich presence behavior options.
  * Keep surface minimal and only as broad as Task 3 requires.
  */
@@ -36,11 +88,21 @@ export interface RichPresenceOptions {
    * connection to the background service; this watchdog notices and clears
    * presence ~this-many seconds later instead of leaving it stale forever.
    *
-   * `0` disables the auto-clear entirely. Detection reads Linux procfs and is
-   * inert on other platforms or when the plugin does not run inside the
-   * server process (see services/client-watchdog.ts).
+   * `0` disables the auto-clear entirely. Detection reads the operating
+   * system's socket table (procfs on Linux, lsof on macOS, netstat on Windows)
+   * and is inert on any other platform.
    */
   autoClearSeconds: number
+  /** Seconds of inactivity before the idle card is shown (`0` = immediately). */
+  idleAfterSeconds: number
+  /** Field templates rendered with `{variable}` placeholders. */
+  templates: PresenceTemplateConfig
+  /** Custom Discord link buttons (max two). */
+  buttons: PresenceButtonConfig[]
+  /** Custom Discord asset keys. */
+  assets: PresenceAssetConfig
+  /** Explicit Discord IPC path (socket or named pipe); overrides auto-discovery. */
+  ipcPath?: string
 }
 
 export interface PresenceConfig {

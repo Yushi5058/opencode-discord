@@ -1,7 +1,15 @@
 import { Client } from "@xhayper/discord-rpc"
 import type { PresenceSnapshot } from "../state/presence-state.js"
-import type { Language, RichPresenceOptions, SetActivity } from "../types/index.js"
-import { getActivity } from "../utils/activity-rotation.js"
+import type {
+  Language,
+  PresenceButtonConfig,
+  RichPresenceOptions,
+  SetActivity,
+} from "../types/index.js"
+import { composeActivity } from "../utils/activity-rotation.js"
+import { MAX_BUTTONS, sanitizeButton } from "../utils/discord-limits.js"
+import { applyPresenceTemplates } from "../utils/presence-template.js"
+import type { WorkspaceContext } from "../utils/workspace.js"
 
 const RECONNECT_DELAY = 5000
 const MAX_RECONNECT_DELAY = 60000
@@ -18,6 +26,21 @@ export const MIN_UPDATE_GAP_MS = 2000
 export const REQUEST_TIMEOUT_MS = 2000
 const MAX_DETAILS_LENGTH = 126
 const MAX_STATE_LENGTH = 126
+const MAX_IMAGE_TEXT_LENGTH = 128
+
+/**
+ * Validates buttons at the service boundary too: the service is exported, so a
+ * caller bypassing `getConfig` must not be able to send malformed activities.
+ */
+function sanitizeButtons(
+  buttons: PresenceButtonConfig[],
+): NonNullable<SetActivity["buttons"]> | undefined {
+  const valid = buttons
+    .map((button) => sanitizeButton(button))
+    .filter((button): button is PresenceButtonConfig => button !== undefined)
+    .slice(0, MAX_BUTTONS)
+  return valid.length > 0 ? valid : undefined
+}
 
 const PRESENCE_BUTTONS: NonNullable<SetActivity["buttons"]> = [
   {
@@ -51,6 +74,12 @@ export interface DiscordRPCOptions {
   debug?: boolean
   /** Override REQUEST_TIMEOUT_MS (tests). */
   requestTimeoutMs?: number
+  /** Link buttons; `undefined` uses the project default, `[]` disables them. */
+  buttons?: PresenceButtonConfig[]
+  /** Explicit Discord IPC socket/named-pipe path. */
+  ipcPath?: string
+  /** Workspace context used by `{project}` / `{branch}` template variables. */
+  workspace?: WorkspaceContext | (() => WorkspaceContext)
 }
 
 /**
@@ -75,6 +104,9 @@ export class DiscordRPCService {
   private currentPresence: SetActivity | null = null
   private readonly debug: boolean
   private readonly requestTimeoutMs: number
+  private readonly buttons: NonNullable<SetActivity["buttons"]> | undefined
+  private readonly ipcPath: string | undefined
+  private readonly workspaceProvider: () => WorkspaceContext
 
   // ── Lifecycle flags ─────────────────────────────────────────────────────
   private cleared = false
@@ -107,6 +139,11 @@ export class DiscordRPCService {
   ) {
     this.debug = options.debug ?? false
     this.requestTimeoutMs = options.requestTimeoutMs ?? REQUEST_TIMEOUT_MS
+    this.buttons =
+      options.buttons === undefined ? PRESENCE_BUTTONS : sanitizeButtons(options.buttons)
+    this.ipcPath = options.ipcPath
+    const workspace = options.workspace
+    this.workspaceProvider = typeof workspace === "function" ? workspace : () => workspace ?? {}
   }
 
   // ─── Test injection points ────────────────────────────────────────────
@@ -186,7 +223,22 @@ export class DiscordRPCService {
     const attempt = new Promise<boolean>((resolve) => {
       this.resolveInFlightConnect = resolve
       try {
-        this.client = new Client({ clientId: this.clientId })
+        this.client = new Client({
+          clientId: this.clientId,
+          ...(this.ipcPath
+            ? {
+                transport: {
+                  type: "ipc" as const,
+                  pathList: [
+                    {
+                      platform: [process.platform],
+                      format: () => this.ipcPath as string,
+                    },
+                  ],
+                },
+              }
+            : {}),
+        })
 
         this.client.on("ready", () => {
           if (myGeneration !== this.clientGeneration) {
@@ -345,10 +397,12 @@ export class DiscordRPCService {
       state,
       startTimestamp: this.sessionStart,
       largeImageKey: assets?.largeImageKey ?? "opencode-logo",
-      largeImageText: assets?.largeImageText ?? "OpenCode",
+      largeImageText: truncate(assets?.largeImageText ?? "OpenCode", MAX_IMAGE_TEXT_LENGTH),
       smallImageKey: assets?.smallImageKey,
-      smallImageText: assets?.smallImageText,
-      buttons: PRESENCE_BUTTONS,
+      smallImageText: assets?.smallImageText
+        ? truncate(assets.smallImageText, MAX_IMAGE_TEXT_LENGTH)
+        : undefined,
+      buttons: this.buttons && this.buttons.length > 0 ? this.buttons : undefined,
     }
 
     this.currentPresence = activity
@@ -396,7 +450,15 @@ export class DiscordRPCService {
     rotationIndex: number,
     language: Language = "en",
   ): Promise<void> {
-    const activity = getActivity(snapshot, opts, rotationIndex, language)
+    const { card, payload } = composeActivity(snapshot, opts, rotationIndex, language)
+    const activity = applyPresenceTemplates(
+      payload,
+      card,
+      snapshot,
+      opts,
+      language,
+      this.workspaceProvider(),
+    )
     await this.setPresence(
       truncate(activity.details, MAX_DETAILS_LENGTH),
       activity.state ? truncate(activity.state, MAX_STATE_LENGTH) : undefined,

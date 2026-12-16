@@ -16,7 +16,7 @@
  */
 
 import type { PresenceSnapshot } from "../state/presence-state"
-import type { Language, RichPresenceOptions } from "../types/index.js"
+import type { Language, PresenceCard, RichPresenceOptions } from "../types/index.js"
 import { getFileIconKey } from "./file-icons.js"
 import { formatFileLabel } from "./file-label.js"
 import { getObjectParticle, getTopicParticle } from "./particle.js"
@@ -144,8 +144,31 @@ export interface ActivityPayload {
   }
 }
 
+/** Card identifier used for template and asset overrides. */
+export type { PresenceCard } from "../types/index.js"
+
+export interface ComposedActivity {
+  card: PresenceCard
+  payload: ActivityPayload
+}
+
+/** Replaces the large image for a card when the user configured an override. */
+function applyAssetOverrides(
+  card: PresenceCard,
+  payload: ActivityPayload,
+  opts: RichPresenceOptions,
+): ActivityPayload {
+  const override = opts.assets?.overrides?.[card]
+  if (!override) return payload
+  return {
+    ...payload,
+    assets: { ...payload.assets, largeImageKey: override },
+  }
+}
+
 /**
- * Composes a Discord activity payload from a PresenceSnapshot.
+ * Composes a Discord activity payload from a PresenceSnapshot and reports
+ * which card produced it (used by template/asset overrides).
  * Implements the locked precedence matrix and hybrid rotation policy.
  *
  * @param snapshot       - Current presence state
@@ -155,12 +178,12 @@ export interface ActivityPayload {
  * @param language      - Display language for localized presence strings
  */
 // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: precedence dispatch inherently complex
-export function getActivity(
+export function composeActivity(
   snapshot: PresenceSnapshot,
   opts: RichPresenceOptions,
   rotationIndex = 0,
   language: Language = "en",
-): ActivityPayload {
+): ComposedActivity {
   const {
     identity,
     idle,
@@ -181,11 +204,16 @@ export function getActivity(
     return `${model} • ${line}`
   }
 
+  const card = (name: PresenceCard, payload: ActivityPayload): ComposedActivity => ({
+    card: name,
+    payload: applyAssetOverrides(name, payload, opts),
+  })
+
   // ── 1. Session recap ─────────────────────────────────────────────────────
   if (recapCache && recapCache.timestamp != null) {
     const age = Date.now() - recapCache.timestamp
     if (age < RECAP_STALE_MS) {
-      return {
+      return card("recap", {
         details: language === "ko" ? "세션 완료!" : "Session Complete!",
         state: formatStatsLine(
           {
@@ -201,13 +229,13 @@ export function getActivity(
           largeImageKey: "state-recap",
           largeImageText: "Session Recap",
         },
-      }
+      })
     }
   }
 
   // ── 2. Diagnostics-error ────────────────────────────────────────────────
   if (opts.diagnostics.errorsOnly && errors > 0) {
-    return {
+    return card("error", {
       details:
         language === "ko" ? `${agent}${getObjectParticle(agent)} 작업중` : `Working with ${agent}`,
       state: withModel(formatDiagnosticsState(errors, warnings, language)),
@@ -215,7 +243,7 @@ export function getActivity(
         largeImageKey: "state-error",
         largeImageText: "Diagnostics",
       },
-    }
+    })
   }
 
   // ── 3. Idle ─────────────────────────────────────────────────────────────
@@ -225,14 +253,14 @@ export function getActivity(
     const details =
       language === "ko" ? `${agent}${getTopicParticle(agent)} 휴식중` : `${agent} is idle`
 
-    return {
+    return card("idle", {
       details,
       state: idleContext,
       assets: {
         largeImageKey: "state-idle",
         largeImageText: "Idle",
       },
-    }
+    })
   }
 
   // ── 4. All tasks complete ───────────────────────────────────────────────
@@ -241,14 +269,14 @@ export function getActivity(
       language === "ko"
         ? `${todoSummary.completed}/${todoSummary.total} 완료`
         : `${todoSummary.completed}/${todoSummary.total} finished`
-    return {
+    return card("complete", {
       details: language === "ko" ? "모든 작업 완료!" : "All tasks complete!",
       state: withModel(doneLine),
       assets: {
         largeImageKey: "state-complete",
         largeImageText: "All Done",
       },
-    }
+    })
   }
 
   // ── 5–8. Rotating informational cards ─────────────────────────────────
@@ -267,29 +295,28 @@ export function getActivity(
     const details =
       language === "ko" ? `${agent}${getObjectParticle(agent)} 작업중` : `Working with ${agent}`
 
-    return {
+    return card("file", {
       details,
       state: withModel(fileLabel),
       assets: {
-        // Use the existing file-icons utility for language-based icons
-        largeImageKey: getFileIconKey(fileAction.file, fileAction.language),
+        largeImageKey: getFileIconKey(fileAction.file, fileAction.language, opts.assets?.fileIcons),
         largeImageText: operation,
       },
-    }
+    })
   }
 
   // ── 6. Task mission board ────────────────────────────────────────────────
   if (rotatingCard === "task-mission-board" && todoSummary.total > 0) {
     const details =
       language === "ko" ? `${agent}${getObjectParticle(agent)} 작업중` : `Working with ${agent}`
-    return {
+    return card("task", {
       details,
       state: withModel(formatTaskLine(todoSummary)),
       assets: {
         largeImageKey: "task",
         largeImageText: "Mission Board",
       },
-    }
+    })
   }
 
   // ── 7. Diagnostics-warnings (rotating informational) ───────────────────
@@ -297,25 +324,38 @@ export function getActivity(
   if (rotatingCard === "diagnostics-warnings" && warnings > 0 && errors === 0) {
     const details =
       language === "ko" ? `${agent}${getObjectParticle(agent)} 작업중` : `Working with ${agent}`
-    return {
+    return card("warn", {
       details,
       state: withModel(formatWarningsState(warnings, language)),
       assets: {
         largeImageKey: "state-warn",
         largeImageText: "Warnings",
       },
-    }
+    })
   }
 
   // ── 8. Session stats (always available fallback) ─────────────────────────
   const fallbackDetails =
     language === "ko" ? `${agent}${getObjectParticle(agent)} 작업중` : `Working with ${agent}`
-  return {
+  return card("stats", {
     details: fallbackDetails,
     state: formatStatsLine(sessionMetrics, language, model),
     assets: {
       largeImageKey: "stats",
       largeImageText: model ? `Session Stats — ${model}` : "Session Stats",
     },
-  }
+  })
+}
+
+/**
+ * Payload-only view of {@link composeActivity}, kept for callers and tests that
+ * do not need the card identifier.
+ */
+export function getActivity(
+  snapshot: PresenceSnapshot,
+  opts: RichPresenceOptions,
+  rotationIndex = 0,
+  language: Language = "en",
+): ActivityPayload {
+  return composeActivity(snapshot, opts, rotationIndex, language).payload
 }
