@@ -20,8 +20,12 @@
  *      attached client (accepted server-side sockets; outbound sockets use
  *      ephemeral local ports and never match).
  *
+ * macOS uses `lsof -p <pid>` and Windows uses `netstat -ano -p tcp`, both
+ * filtered to this process, because neither exposes a socket table in-process.
+ * Other platforms stay inert.
+ *
  * `countAttachedClients()` returns `null` ("unsupported / inconclusive") when:
- *   - the platform is not Linux (no procfs), or
+ *   - the platform is not Linux/macOS/Windows, or
  *   - procfs is unreadable, or
  *   - no LISTEN socket belongs to this process — e.g. the V1 CLI, where the
  *     plugin runs in a process that does not host the server. "Zero listen
@@ -29,6 +33,7 @@
  *     suppressed forever on such setups.
  */
 
+import { execFile } from "node:child_process"
 import { readdir, readFile, readlink } from "node:fs/promises"
 import { join } from "node:path"
 
@@ -109,9 +114,22 @@ export async function readSelfSocketInodes(dir = "/proc/self/fd"): Promise<Set<s
  * service process. Returns `null` when the platform or process shape makes
  * the answer unknowable — callers must treat that as "feature disabled",
  * never as "zero clients".
+ *
+ * Linux uses procfs in-process; macOS shells out to `lsof` and Windows to
+ * `netstat -ano` (both limited to this process, sampled every 2s). Shelling out
+ * only happens on platforms without a cheap in-process socket table.
  */
-export async function countAttachedClients(): Promise<number | null> {
-  if (process.platform !== "linux") return null
+export async function countAttachedClients(
+  platform: NodeJS.Platform = process.platform,
+  execImpl: ExecFileLike = runCommand,
+): Promise<number | null> {
+  if (platform === "linux") return countLinuxClients()
+  if (platform === "darwin") return countMacClients(execImpl)
+  if (platform === "win32") return countWindowsClients(execImpl)
+  return null
+}
+
+async function countLinuxClients(): Promise<number | null> {
   try {
     const [inodes, tcp4, tcp6] = await Promise.all([
       readSelfSocketInodes(),
@@ -122,6 +140,106 @@ export async function countAttachedClients(): Promise<number | null> {
     const listenPorts = findListenPorts(rows, inodes)
     if (listenPorts.size === 0) return null
     return countEstablishedClients(rows, listenPorts)
+  } catch {
+    return null
+  }
+}
+
+export type ExecFileLike = (file: string, args: string[]) => Promise<string>
+
+/** Runs a command and resolves its stdout; failures resolve to "". */
+function runCommand(file: string, args: string[]): Promise<string> {
+  return new Promise((resolve) => {
+    execFile(file, args, { timeout: 3000, maxBuffer: 1024 * 1024 }, (_error, stdout) => {
+      resolve(typeof stdout === "string" ? stdout : "")
+    })
+  })
+}
+
+/** Ports from `lsof -sTCP:LISTEN` NAME column (`*:4096`, `[::1]:4096`). */
+export function parseLsofListenPorts(output: string): Set<number> {
+  const ports = new Set<number>()
+  for (const line of output.split("\n")) {
+    if (!line.includes("(LISTEN)")) continue
+    const match = /:(\d+)\s*\(LISTEN\)/.exec(line)
+    if (match) ports.add(Number.parseInt(match[1], 10))
+  }
+  return ports
+}
+
+/** Established client rows whose local port is one of the listen ports. */
+export function countLsofEstablished(output: string, listenPorts: Set<number>): number {
+  let count = 0
+  for (const line of output.split("\n")) {
+    if (!line.includes("(ESTABLISHED)")) continue
+    const match = /:(\d+)->/.exec(line)
+    if (match && listenPorts.has(Number.parseInt(match[1], 10))) count++
+  }
+  return count
+}
+
+async function countMacClients(execImpl: ExecFileLike): Promise<number | null> {
+  try {
+    const common = ["-nP", "-a", "-p", String(process.pid)]
+    const [listen, established] = await Promise.all([
+      execImpl("/usr/sbin/lsof", ["-iTCP", "-sTCP:LISTEN", ...common]),
+      execImpl("/usr/sbin/lsof", ["-iTCP", "-sTCP:ESTABLISHED", ...common]),
+    ])
+    const listenPorts = parseLsofListenPorts(listen)
+    if (listenPorts.size === 0) return null
+    return countLsofEstablished(established, listenPorts)
+  } catch {
+    return null
+  }
+}
+
+export interface NetstatRow {
+  localPort: number
+  state: string
+  pid: number
+}
+
+/** Parses Windows `netstat -ano -p tcp` rows. */
+export function parseNetstat(output: string): NetstatRow[] {
+  const rows: NetstatRow[] = []
+  for (const line of output.split("\n")) {
+    const parts = line.trim().split(/\s+/)
+    if (parts.length < 5 || parts[0] !== "TCP") continue
+    const local = parts[1]
+    const state = parts[3]
+    const pid = Number.parseInt(parts[4], 10)
+    if (!Number.isFinite(pid)) continue
+    const colon = local.lastIndexOf(":")
+    if (colon === -1) continue
+    const port = Number.parseInt(local.slice(colon + 1), 10)
+    if (!Number.isFinite(port)) continue
+    rows.push({ localPort: port, state, pid })
+  }
+  return rows
+}
+
+/** Counts established rows for `pid` whose local port is one of its LISTENING ports. */
+export function countNetstatClients(rows: NetstatRow[], pid: number): number {
+  const listenPorts = new Set<number>()
+  for (const row of rows) {
+    if (row.pid === pid && row.state === "LISTENING") listenPorts.add(row.localPort)
+  }
+  let count = 0
+  for (const row of rows) {
+    if (row.pid === pid && row.state === "ESTABLISHED" && listenPorts.has(row.localPort)) count++
+  }
+  return count
+}
+
+async function countWindowsClients(execImpl: ExecFileLike): Promise<number | null> {
+  try {
+    const systemRoot = process.env.SystemRoot ?? "C:\\Windows"
+    const netstatPath =
+      process.platform === "win32" ? join(systemRoot, "System32", "netstat.exe") : "netstat"
+    const rows = parseNetstat(await execImpl(netstatPath, ["-ano", "-p", "tcp"]))
+    const hasListen = rows.some((row) => row.pid === process.pid && row.state === "LISTENING")
+    if (!hasListen) return null
+    return countNetstatClients(rows, process.pid)
   } catch {
     return null
   }

@@ -365,7 +365,7 @@ describe("DiscordRPCService", () => {
         expect(mockClient.user.setActivityCalls.length).toBe(1)
         expect(timers.size).toBe(1)
         const trailing = [...timers.values()][0]
-        expect(trailing.delay).toBe(2000)
+        expect(trailing.delay).toBe(4000)
         trailing.fn()
 
         expect(mockClient.user.setActivityCalls.length).toBeLessThanOrEqual(2)
