@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+Nothing yet.
+
+## [0.8.5] - 2026-12-16
+
+### Changed
+
+- **Version bump only.** No runtime changes. The `0.8.5` release was tagged on the
+  previous commit, so the trusted-publishing workflow checked out `0.8.4` and npm
+  rejected the publish as a duplicate; the release is re-cut from this commit.
+
+## [0.8.4] - 2026-12-16
+
 ### Added
 
 - **Workspace and git context.** The plugin reads `.git` directly (no `git`
@@ -46,7 +58,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (Discord allows 5 updates per 20 seconds) instead of 2, so bursts no longer
   exceed the limit and get silently dropped. Trailing updates are still
   coalesced, so the latest state always wins.
-
 - **Repository moved to `opencode-discord`.** Codeberg
   ([`yushi_61/opencode-discord`](https://codeberg.org/yushi_61/opencode-discord)) is now the
   source of truth; GitHub (`Yushi5058/opencode-discord`) is a push mirror. The project is no
