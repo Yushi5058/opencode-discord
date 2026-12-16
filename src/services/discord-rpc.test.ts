@@ -503,7 +503,7 @@ describe("DiscordRPCService", () => {
   })
 
   describe("setPresence buttons", () => {
-    test("every activity sent to Discord includes the View on GitHub button", () => {
+    test("every activity sent to Discord includes the View on Codeberg button", () => {
       const timers = new Map<number, () => void>()
       let timerId = 0
       const setTimeoutImpl = (fn: () => void, _delay: number) => {
@@ -533,8 +533,8 @@ describe("DiscordRPCService", () => {
       }
       expect(activity.buttons).toEqual([
         {
-          label: "View on GitHub",
-          url: "https://github.com/Yushi5058/opencode-discord-presence",
+          label: "View on Codeberg",
+          url: "https://codeberg.org/yushi_61/opencode-discord",
         },
       ])
     })

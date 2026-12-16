@@ -6,7 +6,7 @@ name: Publish to npm
 # Requires a trusted publisher on npmjs.com for this package:
 #   Publisher:      GitHub Actions
 #   Organization:   Yushi5058
-#   Repository:     opencode-discord-presence
+#   Repository:     opencode-discord
 #   Workflow name:  publish.yml
 #   Environment:    (none)
 #
