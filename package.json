@@ -52,12 +52,12 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Yushi5058/opencode-discord-presence.git"
+    "url": "git+https://codeberg.org/yushi_61/opencode-discord.git"
   },
   "bugs": {
-    "url": "https://github.com/Yushi5058/opencode-discord-presence/issues"
+    "url": "https://codeberg.org/yushi_61/opencode-discord/issues"
   },
-  "homepage": "https://github.com/Yushi5058/opencode-discord-presence#readme",
+  "homepage": "https://codeberg.org/yushi_61/opencode-discord#readme",
   "publishConfig": {
     "access": "public"
   },
