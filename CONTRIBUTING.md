@@ -1,4 +1,4 @@
-# Contributing to opencode-discord-presence
+# Contributing to opencode-discord
 
 Thank you for your interest in contributing! This document provides guidelines and information for contributors.
 
@@ -14,8 +14,8 @@ Thank you for your interest in contributing! This document provides guidelines a
 
 ```bash
 # Clone the repository
-git clone https://github.com/Puri12/opencode-discord-presence.git
-cd opencode-discord-presence
+git clone https://codeberg.org/yushi_61/opencode-discord.git
+cd opencode-discord
 
 # Install dependencies
 bun install

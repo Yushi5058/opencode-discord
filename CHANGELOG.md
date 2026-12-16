@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Repository moved to `opencode-discord`.** Codeberg
+  ([`yushi_61/opencode-discord`](https://codeberg.org/yushi_61/opencode-discord)) is now the
+  source of truth; GitHub (`Yushi5058/opencode-discord`) is a push mirror. The project is no
+  longer a GitHub fork. The npm package name (`@yushi_61/opencode-discord-presence`) is
+  unchanged for install compatibility.
+- The Rich Presence button now points at Codeberg and reads "View on Codeberg".
+
 ## [0.8.3] - 2026-12-08
 
 ### Fixed
@@ -311,10 +320,10 @@ Thanks to [@festivities](https://github.com/festivities) for the Desktop-compati
 - Follows OpenCode plugin architecture with `@opencode-ai/plugin`
 - TDD development approach
 
-[Unreleased]: https://github.com/Yushi5058/opencode-discord-presence/compare/v0.8.2...HEAD
-[0.8.2]: https://github.com/Yushi5058/opencode-discord-presence/compare/v0.8.1...v0.8.2
-[0.8.1]: https://github.com/Yushi5058/opencode-discord-presence/compare/v0.8.0...v0.8.1
-[0.8.0]: https://github.com/Yushi5058/opencode-discord-presence/compare/v0.5.0...v0.8.0
+[Unreleased]: https://codeberg.org/yushi_61/opencode-discord/compare/v0.8.2...HEAD
+[0.8.2]: https://codeberg.org/yushi_61/opencode-discord/compare/v0.8.1...v0.8.2
+[0.8.1]: https://codeberg.org/yushi_61/opencode-discord/compare/v0.8.0...v0.8.1
+[0.8.0]: https://codeberg.org/yushi_61/opencode-discord/compare/v0.5.0...v0.8.0
 [0.5.0]: https://github.com/Puri12/opencode-discord-presence/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/Puri12/opencode-discord-presence/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/Puri12/opencode-discord-presence/compare/v0.1.0...v0.3.0

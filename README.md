@@ -1,25 +1,28 @@
-# opencode-discord-presence (OpenCode V2)
+# opencode-discord
 
 [![npm version](https://img.shields.io/npm/v/@yushi_61/opencode-discord-presence.svg)](https://www.npmjs.com/package/@yushi_61/opencode-discord-presence)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+[![Codeberg](https://img.shields.io/badge/Codeberg-source-2185D0?logo=codeberg&logoColor=white)](https://codeberg.org/yushi_61/opencode-discord)
 
 Display your current OpenCode session status in Discord Rich Presence. Show which AI agent you're using, the current model, prompt/file activity, and more.
 
-> ### About this fork
+> ### About this project
 >
-> This repository is the **official home of OpenCode V2 support** for Discord Rich Presence.
-> OpenCode V2 replaced the V1 plugin contract (`{ id, server }` hook objects are no longer
-> executed), and [the original plugin](https://github.com/Puri12/opencode-discord-presence)
-> is V1-only — the upstream maintainer has pointed V2 users at a fork. This fork ships a
-> **dual V1/V2 package** built from one source tree, published to npm as
-> [`@yushi_61/opencode-discord-presence`](https://www.npmjs.com/package/@yushi_61/opencode-discord-presence).
+> **opencode-discord** is an independent continuation of the Discord Rich Presence
+> plugin for OpenCode. [Puri12/opencode-discord-presence](https://github.com/Puri12/opencode-discord-presence)
+> is V1-only; this project ships a **dual V1/V2 package** built from one source tree and
+> is where V2 support and new features are developed. It is published to npm as
+> [`@yushi_61/opencode-discord-presence`](https://www.npmjs.com/package/@yushi_61/opencode-discord-presence)
+> (package name kept for install compatibility).
 >
 > All original code, design, documentation, and tests belong to
 > [Puri12/opencode-discord-presence](https://github.com/Puri12/opencode-discord-presence) (MIT) —
 > see [Credits](#credits). The V2 adapter is adapted from the V2 port contributed by
 > [Muhammad Rheza Alfin (vheins)](https://github.com/vheins) in
 > [Puri12/opencode-discord-presence#14](https://github.com/Puri12/opencode-discord-presence/pull/14).
-> This fork follows upstream, so V1 users can use it too.
+>
+> **Codeberg is the source of truth** (`codeberg.org/yushi_61/opencode-discord`);
+> GitHub (`Yushi5058/opencode-discord`) is a push mirror used for npm releases/CI.
 
 <img width="293" height="119" alt="image" src="https://github.com/user-attachments/assets/879207e0-4759-477d-ba34-f79f927737bd" />
 
@@ -306,11 +309,15 @@ Releases are published from CI with [npm Trusted Publishing](https://docs.npmjs.
 (OIDC — no `NPM_TOKEN` secret, and npm generates a provenance attestation automatically):
 
 1. Bump `version` in `package.json` and add a `CHANGELOG.md` entry.
-2. Commit, then tag and create a GitHub release (`github.com/Yushi5058/opencode-discord-presence/releases/new`).
+2. Commit, then tag and create a GitHub release on the mirror
+   (`github.com/Yushi5058/opencode-discord/releases/new`).
    That triggers `.github/workflows/publish.yml`, or run it manually with
    `gh workflow run publish.yml`.
 3. The workflow type-checks, lints, tests, builds, and publishes the tarball to
    [`@yushi_61/opencode-discord-presence`](https://www.npmjs.com/package/@yushi_61/opencode-discord-presence).
+
+> The npm Trusted Publisher must point at the GitHub mirror repo `opencode-discord`
+> (npmjs.com → package → Settings → Trusted Publishing).
 
 ## Architecture
 
@@ -349,22 +356,24 @@ Contributions are welcome! Please read our [Contributing Guide](CONTRIBUTING.md)
 
 ## Credits
 
-This package is a fork of **[Puri12/opencode-discord-presence](https://github.com/Puri12/opencode-discord-presence)**
-— the original Discord Rich Presence plugin for OpenCode. The presence engine, configuration
-system, localization, Discord RPC service, tests, and the vast majority of this documentation
-were written by [Puri12](https://github.com/Puri12) and contributors, and are reused here under
-the MIT license.
+This project started as a fork of
+**[Puri12/opencode-discord-presence](https://github.com/Puri12/opencode-discord-presence)**
+— the original Discord Rich Presence plugin for OpenCode — and is now developed
+independently as **opencode-discord**. The presence engine, configuration system,
+localization, Discord RPC service, tests, and the vast majority of this documentation
+were written by [Puri12](https://github.com/Puri12) and contributors, and are reused here
+under the MIT license.
 
 - **Original project / source code:** [Puri12/opencode-discord-presence](https://github.com/Puri12/opencode-discord-presence) (MIT)
 - **V2 adapter:** adapted from the OpenCode V2 port contributed by
   [Muhammad Rheza Alfin (vheins)](https://github.com/vheins) in
   [PR Puri12/opencode-discord-presence#14](https://github.com/Puri12/opencode-discord-presence/pull/14),
   maintained here for V2
-- **V2 support maintained by:** [Yushi5058](https://github.com/Yushi5058)
+- **Maintained by:** [Yushi5058](https://github.com/Yushi5058)
 
 If you only use OpenCode V1, the [original plugin](https://github.com/Puri12/opencode-discord-presence)
-works and is the upstream source of most of this code. Fixes that apply to both generations are
-welcome upstream; V2-specific work lives here.
+still works and remains the upstream source of most of this code. V2 support and new
+features are developed here.
 
 ## License
 
@@ -373,7 +382,8 @@ MIT License - see [LICENSE](LICENSE) for details.
 ## Related Projects
 
 - [OpenCode](https://github.com/opencode-ai/opencode) - The AI coding assistant this plugin extends
-- [Puri12/opencode-discord-presence](https://github.com/Puri12/opencode-discord-presence) - The original V1 plugin this fork is built on
+- [Puri12/opencode-discord-presence](https://github.com/Puri12/opencode-discord-presence) - The original V1 plugin this project grew from
+- [cord.nvim](https://github.com/vyfor/cord.nvim) - Neovim Rich Presence plugin whose feature set inspires this one
 - [@xhayper/discord-rpc](https://github.com/xhayper/discord-rpc) - Discord RPC library used by this plugin
 
 ## Changelog
