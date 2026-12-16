@@ -44,11 +44,7 @@
     "ai",
     "plugin"
   ],
-  "author": "Puri12",
-  "contributors": [
-    "Yushi5058 (V2 support maintainer, npm scope yushi_61)",
-    "Muhammad Rheza Alfin (vheins) (original V2 adapter)"
-  ],
+  "author": "Yushi5058",
   "license": "MIT",
   "repository": {
     "type": "git",

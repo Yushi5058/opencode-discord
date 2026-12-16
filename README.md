@@ -6,23 +6,13 @@
 
 Display your current OpenCode session status in Discord Rich Presence. Show which AI agent you're using, the current model, prompt/file activity, and more.
 
-> ### About this project
->
-> **opencode-discord** is an independent continuation of the Discord Rich Presence
-> plugin for OpenCode. [Puri12/opencode-discord-presence](https://github.com/Puri12/opencode-discord-presence)
-> is V1-only; this project ships a **dual V1/V2 package** built from one source tree and
-> is where V2 support and new features are developed. It is published to npm as
-> [`@yushi_61/opencode-discord-presence`](https://www.npmjs.com/package/@yushi_61/opencode-discord-presence)
-> (package name kept for install compatibility).
->
-> All original code, design, documentation, and tests belong to
-> [Puri12/opencode-discord-presence](https://github.com/Puri12/opencode-discord-presence) (MIT) —
-> see [Credits](#credits). The V2 adapter is adapted from the V2 port contributed by
-> [Muhammad Rheza Alfin (vheins)](https://github.com/vheins) in
-> [Puri12/opencode-discord-presence#14](https://github.com/Puri12/opencode-discord-presence/pull/14).
->
-> **Codeberg is the source of truth** (`codeberg.org/yushi_61/opencode-discord`);
-> GitHub (`Yushi5058/opencode-discord`) is a push mirror used for npm releases/CI.
+**opencode-discord** is a dual V1/V2 plugin maintained independently at
+[Codeberg](https://codeberg.org/yushi_61/opencode-discord). GitHub
+([Yushi5058/opencode-discord](https://github.com/Yushi5058/opencode-discord)) is a
+push mirror used for CI and npm releases. It is published as
+[`@yushi_61/opencode-discord-presence`](https://www.npmjs.com/package/@yushi_61/opencode-discord-presence)
+(package name kept for install compatibility). Previous work is credited in
+[Credits](#credits).
 
 <img width="293" height="119" alt="image" src="https://github.com/user-attachments/assets/879207e0-4759-477d-ba34-f79f927737bd" />
 
@@ -412,33 +402,32 @@ Contributions are welcome! Please read our [Contributing Guide](CONTRIBUTING.md)
 
 ### Quick Contribution Guide
 
-1. Fork the repository
-2. Create your feature branch (`git checkout -b feature/amazing-feature`)
-3. Run tests (`bun test`)
-4. Commit your changes (`git commit -m 'feat: add amazing feature'`)
-5. Push to the branch (`git push origin feature/amazing-feature`)
-6. Open a Pull Request
+1. Start from an up-to-date `main` and create a branch:
+   `git checkout main && git pull && git checkout -b feat/short-desc`
+   (use `fix/…`, `docs/…`, or `chore/…` prefixes as appropriate).
+2. Run the checks (`bun test`, `bun run typecheck`, `bun run lint`, `bun run build`).
+3. Commit with a Conventional Commit message.
+4. Push the branch and open a Pull Request on Codeberg with the same branch pushed
+   to the GitHub mirror. One logical change per branch.
+5. After the squash merge, delete the branch on both hosts. Only `main` stays
+   permanent — every fix, chore, or feature branch is short-lived.
 
 ## Credits
 
-This project started as a fork of
-**[Puri12/opencode-discord-presence](https://github.com/Puri12/opencode-discord-presence)**
-— the original Discord Rich Presence plugin for OpenCode — and is now developed
-independently as **opencode-discord**. The presence engine, configuration system,
-localization, Discord RPC service, tests, and the vast majority of this documentation
-were written by [Puri12](https://github.com/Puri12) and contributors, and are reused here
-under the MIT license.
+This project builds on
+**[Puri12/opencode-discord-presence](https://github.com/Puri12/opencode-discord-presence)**,
+the original Discord Rich Presence plugin for OpenCode. The presence engine,
+configuration system, localization, Discord RPC service, tests, and most of the
+original documentation were written by [Puri12](https://github.com/Puri12) and the
+contributors to that project, and are reused here under the MIT license.
 
-- **Original project / source code:** [Puri12/opencode-discord-presence](https://github.com/Puri12/opencode-discord-presence) (MIT)
+- **Original project and source code:** [Puri12/opencode-discord-presence](https://github.com/Puri12/opencode-discord-presence) (MIT), including all its contributors
 - **V2 adapter:** adapted from the OpenCode V2 port contributed by
   [Muhammad Rheza Alfin (vheins)](https://github.com/vheins) in
-  [PR Puri12/opencode-discord-presence#14](https://github.com/Puri12/opencode-discord-presence/pull/14),
-  maintained here for V2
-- **Maintained by:** [Yushi5058](https://github.com/Yushi5058)
+  [Puri12/opencode-discord-presence#14](https://github.com/Puri12/opencode-discord-presence/pull/14)
 
 If you only use OpenCode V1, the [original plugin](https://github.com/Puri12/opencode-discord-presence)
-still works and remains the upstream source of most of this code. V2 support and new
-features are developed here.
+still works and remains the upstream source of most of this code.
 
 ## License
 
