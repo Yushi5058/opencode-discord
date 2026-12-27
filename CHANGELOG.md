@@ -7,7 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-Nothing yet.
+### Changed
+
+- **OpenCode Desktop `service-local.json` support.** The watchdog's service-port
+  lookup now also checks `service-local.json` (used by Desktop's local channel),
+  `OPENCODE_CONFIG_DIR`, and continues past registrations owned by another PID.
+- **Desktop background-process documentation.** README now explains OpenCode
+  Desktop's **Keep running in the background** setting (Settings → General),
+  which keeps `opencode-cli serve --service` alive after closing the window;
+  turn it off if you want Desktop to stop the service on quit.
 
 ## [0.8.6] - 2026-12-27
 

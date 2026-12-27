@@ -27,10 +27,18 @@ describe("serviceRegistryPaths", () => {
       platform: "linux",
     })
     expect(paths).toContain("/xdg/state/opencode/service.json")
+    expect(paths).toContain("/xdg/state/opencode/service-local.json")
     expect(paths).toContain("/home/u/.local/state/opencode/service.json")
+    expect(paths).toContain("/home/u/.local/state/opencode/service-local.json")
   })
 
-  test("includes platform-specific state locations", () => {
+  test("includes OPENCODE_CONFIG_DIR service config and platform state dirs", () => {
+    const configured = serviceRegistryPaths({
+      home: "/home/u",
+      env: { OPENCODE_CONFIG_DIR: "/custom/config" } as NodeJS.ProcessEnv,
+      platform: "linux",
+    })
+    expect(configured).toContain("/custom/config/service.json")
     const mac = serviceRegistryPaths({
       home: "/Users/u",
       env: {} as NodeJS.ProcessEnv,
@@ -90,6 +98,38 @@ describe("readRegisteredServiceUrl / readRegisteredServicePort", () => {
 
     expect(await readRegisteredServiceUrl(options)).toBeUndefined()
     expect(await readRegisteredServicePort(options)).toBeUndefined()
+  })
+
+  test("reads a registration from OPENCODE_CONFIG_DIR", async () => {
+    const path = "/custom/config/service.json"
+    const options = {
+      pid,
+      home: "/home/u",
+      env: { OPENCODE_CONFIG_DIR: "/custom/config" } as NodeJS.ProcessEnv,
+      platform: "linux" as const,
+      readFileImpl: fakeReader({
+        [path]: JSON.stringify({ url: "http://127.0.0.1:4444", pid }),
+      }),
+    }
+
+    expect(await readRegisteredServicePort(options)).toBe(4444)
+  })
+
+  test("continues past another process's service.json to service-local.json", async () => {
+    const stale = "/home/u/.local/state/opencode/service.json"
+    const local = "/home/u/.local/state/opencode/service-local.json"
+    const options = {
+      pid,
+      home: "/home/u",
+      env: {} as NodeJS.ProcessEnv,
+      platform: "linux" as const,
+      readFileImpl: fakeReader({
+        [stale]: JSON.stringify({ url: "http://127.0.0.1:49374", pid: pid + 1 }),
+        [local]: JSON.stringify({ url: "http://127.0.0.1:5000", pid }),
+      }),
+    }
+
+    expect(await readRegisteredServicePort(options)).toBe(5000)
   })
 
   test("skips malformed files and continues to the next candidate", async () => {
