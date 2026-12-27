@@ -49,18 +49,24 @@ export function serviceRegistryPaths(options: ReadServicePortOptions = {}): stri
   const env = options.env ?? process.env
   const platform = options.platform ?? process.platform
   const paths: string[] = []
+  const names = ["service.json", "service-local.json"]
 
-  const stateHome = env.XDG_STATE_HOME
-  if (stateHome) paths.push(join(stateHome, "opencode", "service.json"))
-
+  const stateDirs: string[] = []
+  if (env.XDG_STATE_HOME) stateDirs.push(join(env.XDG_STATE_HOME, "opencode"))
   if (platform === "win32") {
     const appData = env.LOCALAPPDATA ?? env.APPDATA
-    if (appData) paths.push(join(appData, "opencode", "service.json"))
+    if (appData) stateDirs.push(join(appData, "opencode"))
   } else if (platform === "darwin") {
-    paths.push(join(home, "Library", "Application Support", "opencode", "service.json"))
+    stateDirs.push(join(home, "Library", "Application Support", "opencode"))
+  }
+  stateDirs.push(join(home, ".local", "state", "opencode"))
+
+  for (const dir of [...new Set(stateDirs)]) {
+    for (const name of names) paths.push(join(dir, name))
   }
 
-  paths.push(join(home, ".local", "state", "opencode", "service.json"))
+  const configDir = env.OPENCODE_CONFIG_DIR
+  if (configDir) paths.push(join(configDir, "service.json"))
   return [...new Set(paths)]
 }
 

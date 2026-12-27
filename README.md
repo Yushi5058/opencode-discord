@@ -107,11 +107,14 @@ V2 differences worth knowing:
   watchdog is inert and presence persists until the service stops (the
   pre-0.8.2 behavior).
 - **OpenCode Desktop** closes its window while the V2 background service
-  (`opencode-cli serve --service`) keeps running by design. The watchdog now
-  counts only connections to the service's registered API port (from
-  `service.json` / `serverUrl`) and excludes self-connections, so closing
-  Desktop clears presence even when other plugins own auxiliary listeners.
-  The plugin does not terminate the background service itself.
+  (`opencode-cli serve --service`) keeps running if Desktop's **Keep running in
+  the background** setting is enabled (Settings → General; enabled by default).
+  The watchdog now counts only connections to the service's registered API port
+  (from `service.json` / `service-local.json` / `serverUrl`) and excludes
+  self-connections, so closing Desktop clears presence even when other plugins
+  own auxiliary listeners. To make Desktop stop the background service on quit,
+  turn off **Keep running in the background** in Desktop settings. The plugin
+  does not terminate the OpenCode host process.
 
 ## Quick Start
 
@@ -302,7 +305,7 @@ The plugin hooks into OpenCode's event system:
 
 - **lsp.client.diagnostics** is listened for, but error/warning counts are not available through the OpenCode plugin API v1. Diagnostic counts shown in presence require external LSP configuration. The plugin logs diagnostics events but does not fabricate counts.
 - **Auto-clear on exit needs an OS socket table.** The plugin counts the TCP connections accepted by the OpenCode service on its registered API port — procfs on Linux (`/proc/self/fd` + `/proc/net/tcp{,6}`), `lsof -p` on macOS, and `netstat -ano` on Windows — each sampled every ~2s and limited to this process. Connections to auxiliary listeners owned by other plugins (for example a browser plugin's WebSocket bridge) and connections the service opens to itself are ignored. On other platforms `autoClearSeconds` is inert and presence persists until the service stops. "Zero listening sockets in this process" is treated as *unknown*, never as *zero clients*, so setups where the plugin does not run inside the server process (e.g. the V1 CLI) can never have their presence suppressed by mistake.
-- **Background service lifetime is controlled by OpenCode.** Closing OpenCode Desktop or the TUI stops the client, but OpenCode V2's `opencode-cli serve --service` process stays alive so other clients/agents can keep working. This plugin clears the Discord presence after `autoClearSeconds`; it intentionally does not kill the OpenCode host process.
+- **Background service lifetime is controlled by OpenCode.** Closing OpenCode Desktop or the TUI stops the client, but OpenCode V2's `opencode-cli serve --service` process stays alive while Desktop's **Keep running in the background** setting is enabled (Settings → General; default on). Turn that setting off if you want Desktop to stop the service when it quits. This plugin clears the Discord presence after `autoClearSeconds`; it intentionally does not kill the OpenCode host process.
 
 ### Presence States
 
