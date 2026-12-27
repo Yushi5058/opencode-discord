@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+Nothing yet.
+
+## [0.8.7] - 2026-12-27
+
 ### Changed
 
 - **OpenCode Desktop `service-local.json` support.** The watchdog's service-port
@@ -398,7 +402,8 @@ Thanks to [@festivities](https://github.com/festivities) for the Desktop-compati
 - Follows OpenCode plugin architecture with `@opencode-ai/plugin`
 - TDD development approach
 
-[Unreleased]: https://codeberg.org/yushi_61/opencode-discord/compare/v0.8.6...HEAD
+[Unreleased]: https://codeberg.org/yushi_61/opencode-discord/compare/v0.8.7...HEAD
+[0.8.7]: https://codeberg.org/yushi_61/opencode-discord/compare/v0.8.6...v0.8.7
 [0.8.6]: https://codeberg.org/yushi_61/opencode-discord/compare/v0.8.5...v0.8.6
 [0.8.5]: https://codeberg.org/yushi_61/opencode-discord/compare/v0.8.4...v0.8.5
 [0.8.4]: https://codeberg.org/yushi_61/opencode-discord/compare/v0.8.3...v0.8.4
