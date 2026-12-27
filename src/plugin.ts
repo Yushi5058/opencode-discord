@@ -25,6 +25,7 @@ import {
 import type { RichPresenceOptions } from "./types/index.js"
 import { buildRotatingCards } from "./utils/activity-rotation.js"
 import { extractFilePathFromArgs } from "./utils/arg-paths.js"
+import { readRegisteredServicePort, resolveServicePort } from "./utils/service-url.js"
 import {
   createSessionMetricsState,
   createSessionRecap,
@@ -97,6 +98,7 @@ export const OpenCodeDiscordPresence: Plugin = async (ctx) => {
 
   const instanceId = randomUUID()
   const workspaceProvider = createWorkspaceProvider(ctx.directory)
+  const servicePort = resolveServicePort(ctx.serverUrl) ?? (await readRegisteredServicePort())
 
   let rpc: DiscordRPCService | null = new DiscordRPCService(config.clientId, {
     debug: config.debug,
@@ -286,7 +288,7 @@ export const OpenCodeDiscordPresence: Plugin = async (ctx) => {
   const clientWatchdog =
     config.richPresence.autoClearSeconds > 0
       ? new ClientWatchdog({
-          countClients: countAttachedClients,
+          countClients: () => countAttachedClients({ servicePort }),
           graceMs: config.richPresence.autoClearSeconds * 1000,
           onDetach: () => {
             clientDetached = true

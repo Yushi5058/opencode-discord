@@ -3,15 +3,22 @@
  * (TUI / web / desktop) is attached to the service.
  *
  * OpenCode V2 runs plugins inside the long-lived background service, which
- * outlives every TUI: quitting the TUI (Ctrl+C / Q) closes its event-stream
- * (SSE) connection but leaves the service — and this plugin's Discord RPC
- * connection — running, so presence used to stay visible forever. The plugin
- * API exposes no client connect/disconnect events (`server.connected` is
- * synthesized per SSE stream by the HTTP layer and never published on the
- * event bus), so the only observable signal is the set of TCP connections
- * accepted by the service itself.
+ * outlives every client: quitting the TUI (Ctrl+C / Q) or closing OpenCode
+ * Desktop closes its event-stream/API connections but leaves the service — and
+ * this plugin's Discord RPC connection — running, so presence used to stay
+ * visible forever. The plugin API exposes no client connect/disconnect events,
+ * so the only observable signal is the set of TCP connections accepted by the
+ * service itself.
  *
- * On Linux we derive it from procfs with no subprocesses:
+ * Important details:
+ *   - Only the service's main API port counts. OpenCode V2 can own extra
+ *     listeners from plugins (for example the browser plugin's WebSocket
+ *     bridge on port 4517); connections to those are not OpenCode clients.
+ *   - Connections the service makes to itself (internal HTTP keep-alive
+ *     sockets) are excluded by pairing the accepted socket with its outbound
+ *     counterpart owned by this process.
+ *
+ * On Linux we derive this from procfs with no subprocesses:
  *   1. `/proc/self/fd/*` → socket inodes owned by THIS process (the plugin
  *      runs in-process with the server).
  *   2. `/proc/net/tcp{,6}` LISTEN rows whose inode is ours → the service's
@@ -45,30 +52,73 @@ const STATE_LISTEN = "0A"
 const SOCKET_INODE_RE = /^socket:\[(\d+)\]$/
 
 export interface ProcNetRow {
+  localAddress: string
   localPort: number
+  remoteAddress: string
+  remotePort: number
   state: string
   inode: string
+}
+
+function splitHexEndpoint(endpoint: string): { address: string; port: number } | undefined {
+  const colon = endpoint.lastIndexOf(":")
+  if (colon === -1) return undefined
+  const port = Number.parseInt(endpoint.slice(colon + 1), 16)
+  if (!Number.isFinite(port)) return undefined
+  return { address: endpoint.slice(0, colon), port }
+}
+
+function normalizeAddress(address: string): string {
+  return address.replace(/^\[/, "").replace(/\]$/, "").split("%")[0].toLowerCase()
+}
+
+function endpointKey(address: string, port: number): string {
+  return `${normalizeAddress(address)}:${port}`
+}
+
+function connectionKey(
+  localAddress: string,
+  localPort: number,
+  remoteAddress: string,
+  remotePort: number,
+): string {
+  return `${endpointKey(localAddress, localPort)}->${endpointKey(remoteAddress, remotePort)}`
+}
+
+function reverseConnectionKey(
+  localAddress: string,
+  localPort: number,
+  remoteAddress: string,
+  remotePort: number,
+): string {
+  return connectionKey(remoteAddress, remotePort, localAddress, localPort)
 }
 
 /**
  * Parses `/proc/net/tcp` and `/proc/net/tcp6` content into rows. Both files
  * share the same column layout: field 1 is `ip:port` in hex (the port is
- * always the last 4 hex digits), field 3 the socket state, field 9 the inode.
- * The header line and malformed lines are skipped.
+ * always the last 4 hex digits), field 2 the remote endpoint, field 3 the
+ * socket state, field 9 the inode. The header line and malformed lines are
+ * skipped.
  */
 export function parseProcNet(content: string): ProcNetRow[] {
   const rows: ProcNetRow[] = []
   for (const line of content.split("\n")) {
     const parts = line.trim().split(/\s+/)
     if (parts.length < 10) continue
-    const local = parts[1]
-    const colon = local.lastIndexOf(":")
-    if (colon === -1) continue
+    const local = splitHexEndpoint(parts[1])
+    const remote = splitHexEndpoint(parts[2])
+    if (!local || !remote) continue
     const inode = parts[9]
     if (!/^\d+$/.test(inode)) continue // header line has "inode" here
-    const port = Number.parseInt(local.slice(colon + 1), 16)
-    if (!Number.isFinite(port)) continue
-    rows.push({ localPort: port, state: parts[3], inode })
+    rows.push({
+      localAddress: local.address,
+      localPort: local.port,
+      remoteAddress: remote.address,
+      remotePort: remote.port,
+      state: parts[3],
+      inode,
+    })
   }
   return rows
 }
@@ -82,11 +132,52 @@ export function findListenPorts(rows: ProcNetRow[], ownInodes: Set<string>): Set
   return ports
 }
 
-/** Counts ESTABLISHED sockets whose local port is a service listen port — one per attached client. */
-export function countEstablishedClients(rows: ProcNetRow[], listenPorts: Set<number>): number {
+/**
+ * Restricts owned listen ports to the registered OpenCode API port when known.
+ * Auxiliary listeners (plugin bridges) are ignored, because their connections
+ * are not OpenCode clients. Falls back to all owned ports when the registered
+ * port is not among our listeners (e.g. V1 CLI where serverUrl differs).
+ */
+export function selectClientListenPorts(
+  listenPorts: Set<number>,
+  servicePort?: number,
+): Set<number> {
+  if (servicePort !== undefined && listenPorts.has(servicePort)) {
+    return new Set([servicePort])
+  }
+  return listenPorts
+}
+
+/**
+ * Counts ESTABLISHED sockets accepted on a service listen port, excluding
+ * connections this process opened to itself (their outbound counterpart is
+ * also owned by this process).
+ */
+export function countEstablishedClients(
+  rows: ProcNetRow[],
+  listenPorts: Set<number>,
+  ownInodes?: Set<string>,
+): number {
+  let ownKeys: Set<string> | undefined
+  if (ownInodes) {
+    ownKeys = new Set<string>()
+    for (const row of rows) {
+      if (!ownInodes.has(row.inode)) continue
+      ownKeys.add(connectionKey(row.localAddress, row.localPort, row.remoteAddress, row.remotePort))
+    }
+  }
+
   let count = 0
   for (const row of rows) {
-    if (row.state === STATE_ESTABLISHED && listenPorts.has(row.localPort)) count++
+    if (row.state !== STATE_ESTABLISHED || !listenPorts.has(row.localPort)) continue
+    if (
+      ownKeys?.has(
+        reverseConnectionKey(row.localAddress, row.localPort, row.remoteAddress, row.remotePort),
+      )
+    ) {
+      continue // self-connection (internal keep-alive)
+    }
+    count++
   }
   return count
 }
@@ -109,6 +200,17 @@ export async function readSelfSocketInodes(dir = "/proc/self/fd"): Promise<Set<s
   return inodes
 }
 
+export type ExecFileLike = (file: string, args: string[]) => Promise<string>
+
+export interface ClientProbeOptions {
+  platform?: NodeJS.Platform
+  execImpl?: ExecFileLike
+  /** Registered OpenCode API port, when known. */
+  servicePort?: number
+  /** Process ID to inspect (tests). Defaults to `process.pid`. */
+  pid?: number
+}
+
 /**
  * Samples how many OpenCode clients hold an established connection to this
  * service process. Returns `null` when the platform or process shape makes
@@ -120,16 +222,23 @@ export async function readSelfSocketInodes(dir = "/proc/self/fd"): Promise<Set<s
  * only happens on platforms without a cheap in-process socket table.
  */
 export async function countAttachedClients(
-  platform: NodeJS.Platform = process.platform,
-  execImpl: ExecFileLike = runCommand,
+  optionsOrPlatform: ClientProbeOptions | NodeJS.Platform = {},
+  legacyExecImpl?: ExecFileLike,
 ): Promise<number | null> {
-  if (platform === "linux") return countLinuxClients()
-  if (platform === "darwin") return countMacClients(execImpl)
-  if (platform === "win32") return countWindowsClients(execImpl)
+  const options: ClientProbeOptions =
+    typeof optionsOrPlatform === "string"
+      ? { platform: optionsOrPlatform, execImpl: legacyExecImpl }
+      : optionsOrPlatform
+  const platform = options.platform ?? process.platform
+  const execImpl = options.execImpl ?? runCommand
+  const pid = options.pid ?? process.pid
+  if (platform === "linux") return countLinuxClients(options.servicePort)
+  if (platform === "darwin") return countMacClients(execImpl, options.servicePort, pid)
+  if (platform === "win32") return countWindowsClients(execImpl, options.servicePort, pid)
   return null
 }
 
-async function countLinuxClients(): Promise<number | null> {
+async function countLinuxClients(servicePort?: number): Promise<number | null> {
   try {
     const [inodes, tcp4, tcp6] = await Promise.all([
       readSelfSocketInodes(),
@@ -139,13 +248,12 @@ async function countLinuxClients(): Promise<number | null> {
     const rows = [...parseProcNet(tcp4), ...parseProcNet(tcp6)]
     const listenPorts = findListenPorts(rows, inodes)
     if (listenPorts.size === 0) return null
-    return countEstablishedClients(rows, listenPorts)
+    const clientPorts = selectClientListenPorts(listenPorts, servicePort)
+    return countEstablishedClients(rows, clientPorts, inodes)
   } catch {
     return null
   }
 }
-
-export type ExecFileLike = (file: string, args: string[]) => Promise<string>
 
 /** Runs a command and resolves its stdout; failures resolve to "". */
 function runCommand(file: string, args: string[]): Promise<string> {
@@ -156,47 +264,109 @@ function runCommand(file: string, args: string[]): Promise<string> {
   })
 }
 
+export interface LsofRow {
+  localAddress: string
+  localPort: number
+  remoteAddress?: string
+  remotePort?: number
+  state: string
+}
+
+const LSOF_TCP_RE = /TCP\s+(.+?):(\d+)(?:->(.+?):(\d+))?\s+\(([A-Z_]+)\)/
+
+/** Parses TCP rows from `lsof -nP -iTCP ... -p <pid>` output. */
+export function parseLsofRows(output: string): LsofRow[] {
+  const rows: LsofRow[] = []
+  for (const line of output.split("\n")) {
+    const match = LSOF_TCP_RE.exec(line)
+    if (!match) continue
+    const localPort = Number.parseInt(match[2], 10)
+    if (!Number.isFinite(localPort)) continue
+    const remotePort = match[4] ? Number.parseInt(match[4], 10) : undefined
+    rows.push({
+      localAddress: match[1],
+      localPort,
+      remoteAddress: match[3],
+      remotePort: Number.isFinite(remotePort) ? remotePort : undefined,
+      state: match[5],
+    })
+  }
+  return rows
+}
+
 /** Ports from `lsof -sTCP:LISTEN` NAME column (`*:4096`, `[::1]:4096`). */
 export function parseLsofListenPorts(output: string): Set<number> {
   const ports = new Set<number>()
-  for (const line of output.split("\n")) {
-    if (!line.includes("(LISTEN)")) continue
-    const match = /:(\d+)\s*\(LISTEN\)/.exec(line)
-    if (match) ports.add(Number.parseInt(match[1], 10))
+  for (const row of parseLsofRows(output)) {
+    if (row.state === "LISTEN") ports.add(row.localPort)
   }
   return ports
 }
 
-/** Established client rows whose local port is one of the listen ports. */
+/**
+ * Counts established connections accepted on a listen port, excluding
+ * self-connections (reverse endpoint owned by the same lsof process output).
+ */
 export function countLsofEstablished(output: string, listenPorts: Set<number>): number {
+  const rows = parseLsofRows(output).filter((row) => row.state === "ESTABLISHED")
+  const ownKeys = new Set<string>()
+  for (const row of rows) {
+    if (row.remoteAddress === undefined || row.remotePort === undefined) continue
+    ownKeys.add(connectionKey(row.localAddress, row.localPort, row.remoteAddress, row.remotePort))
+  }
+
   let count = 0
-  for (const line of output.split("\n")) {
-    if (!line.includes("(ESTABLISHED)")) continue
-    const match = /:(\d+)->/.exec(line)
-    if (match && listenPorts.has(Number.parseInt(match[1], 10))) count++
+  for (const row of rows) {
+    if (!listenPorts.has(row.localPort)) continue
+    if (
+      row.remoteAddress !== undefined &&
+      row.remotePort !== undefined &&
+      ownKeys.has(
+        reverseConnectionKey(row.localAddress, row.localPort, row.remoteAddress, row.remotePort),
+      )
+    ) {
+      continue // self-connection
+    }
+    count++
   }
   return count
 }
 
-async function countMacClients(execImpl: ExecFileLike): Promise<number | null> {
+async function countMacClients(
+  execImpl: ExecFileLike,
+  servicePort?: number,
+  pid: number = process.pid,
+): Promise<number | null> {
   try {
-    const common = ["-nP", "-a", "-p", String(process.pid)]
+    const common = ["-nP", "-a", "-p", String(pid)]
     const [listen, established] = await Promise.all([
       execImpl("/usr/sbin/lsof", ["-iTCP", "-sTCP:LISTEN", ...common]),
       execImpl("/usr/sbin/lsof", ["-iTCP", "-sTCP:ESTABLISHED", ...common]),
     ])
     const listenPorts = parseLsofListenPorts(listen)
     if (listenPorts.size === 0) return null
-    return countLsofEstablished(established, listenPorts)
+    const clientPorts = selectClientListenPorts(listenPorts, servicePort)
+    return countLsofEstablished(established, clientPorts)
   } catch {
     return null
   }
 }
 
 export interface NetstatRow {
+  localAddress: string
   localPort: number
+  remoteAddress: string
+  remotePort: number
   state: string
   pid: number
+}
+
+function splitHostPort(endpoint: string): { address: string; port: number } | undefined {
+  const colon = endpoint.lastIndexOf(":")
+  if (colon === -1) return undefined
+  const port = Number.parseInt(endpoint.slice(colon + 1), 10)
+  if (!Number.isFinite(port)) return undefined
+  return { address: endpoint.slice(0, colon), port }
 }
 
 /** Parses Windows `netstat -ano -p tcp` rows. */
@@ -205,41 +375,69 @@ export function parseNetstat(output: string): NetstatRow[] {
   for (const line of output.split("\n")) {
     const parts = line.trim().split(/\s+/)
     if (parts.length < 5 || parts[0] !== "TCP") continue
-    const local = parts[1]
+    const local = splitHostPort(parts[1])
+    const remote = splitHostPort(parts[2])
+    if (!local || !remote) continue
     const state = parts[3]
     const pid = Number.parseInt(parts[4], 10)
     if (!Number.isFinite(pid)) continue
-    const colon = local.lastIndexOf(":")
-    if (colon === -1) continue
-    const port = Number.parseInt(local.slice(colon + 1), 10)
-    if (!Number.isFinite(port)) continue
-    rows.push({ localPort: port, state, pid })
+    rows.push({
+      localAddress: local.address,
+      localPort: local.port,
+      remoteAddress: remote.address,
+      remotePort: remote.port,
+      state,
+      pid,
+    })
   }
   return rows
 }
 
-/** Counts established rows for `pid` whose local port is one of its LISTENING ports. */
-export function countNetstatClients(rows: NetstatRow[], pid: number): number {
+/**
+ * Counts established rows for `pid` accepted on its LISTENING ports, excluding
+ * self-connections paired within the same PID's established rows.
+ */
+export function countNetstatClients(rows: NetstatRow[], pid: number, servicePort?: number): number {
   const listenPorts = new Set<number>()
   for (const row of rows) {
     if (row.pid === pid && row.state === "LISTENING") listenPorts.add(row.localPort)
   }
+  const clientPorts = selectClientListenPorts(listenPorts, servicePort)
+
+  const ownEstablished = rows.filter((row) => row.pid === pid && row.state === "ESTABLISHED")
+  const ownKeys = new Set<string>()
+  for (const row of ownEstablished) {
+    ownKeys.add(connectionKey(row.localAddress, row.localPort, row.remoteAddress, row.remotePort))
+  }
+
   let count = 0
-  for (const row of rows) {
-    if (row.pid === pid && row.state === "ESTABLISHED" && listenPorts.has(row.localPort)) count++
+  for (const row of ownEstablished) {
+    if (!clientPorts.has(row.localPort)) continue
+    if (
+      ownKeys.has(
+        reverseConnectionKey(row.localAddress, row.localPort, row.remoteAddress, row.remotePort),
+      )
+    ) {
+      continue // self-connection
+    }
+    count++
   }
   return count
 }
 
-async function countWindowsClients(execImpl: ExecFileLike): Promise<number | null> {
+async function countWindowsClients(
+  execImpl: ExecFileLike,
+  servicePort?: number,
+  pid: number = process.pid,
+): Promise<number | null> {
   try {
     const systemRoot = process.env.SystemRoot ?? "C:\\Windows"
     const netstatPath =
       process.platform === "win32" ? join(systemRoot, "System32", "netstat.exe") : "netstat"
     const rows = parseNetstat(await execImpl(netstatPath, ["-ano", "-p", "tcp"]))
-    const hasListen = rows.some((row) => row.pid === process.pid && row.state === "LISTENING")
+    const hasListen = rows.some((row) => row.pid === pid && row.state === "LISTENING")
     if (!hasListen) return null
-    return countNetstatClients(rows, process.pid)
+    return countNetstatClients(rows, pid, servicePort)
   } catch {
     return null
   }

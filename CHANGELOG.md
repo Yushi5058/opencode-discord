@@ -7,7 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-Nothing yet.
+### Fixed
+
+- **Auto-clear now works with OpenCode Desktop and auxiliary plugin listeners.**
+  The client watchdog counted connections to *every* listening socket owned by
+  the OpenCode process, so connections to helper listeners — such as the browser
+  plugin's WebSocket bridge on port 4517 — and the service's own internal
+  keep-alive sockets kept the presence alive forever after closing OpenCode
+  Desktop. The watchdog now uses the registered service API port (from the
+  plugin `serverUrl` or OpenCode's `service.json` when its PID matches),
+  excludes self-connections by pairing accepted sockets with their outbound
+  counterparts, and falls back to all owned listeners when no port is known.
+  Closing Desktop now clears presence on Linux, macOS, and Windows even though
+  OpenCode's background `serve --service` process remains alive.
 
 ## [0.8.5] - 2026-12-16
 

@@ -10,6 +10,7 @@ import {
   parseLsofListenPorts,
   parseNetstat,
   parseProcNet,
+  selectClientListenPorts,
 } from "./client-watchdog.js"
 
 // ─── parseProcNet ────────────────────────────────────────────────────────────
@@ -25,9 +26,30 @@ describe("parseProcNet", () => {
 
     const rows = parseProcNet(content)
     expect(rows).toHaveLength(3)
-    expect(rows[0]).toEqual({ localPort: 40722, state: "0A", inode: "341125" })
-    expect(rows[1]).toEqual({ localPort: 40722, state: "01", inode: "341126" })
-    expect(rows[2]).toEqual({ localPort: 49573, state: "01", inode: "341127" })
+    expect(rows[0]).toEqual({
+      localAddress: "0100007F",
+      localPort: 40722,
+      remoteAddress: "00000000",
+      remotePort: 0,
+      state: "0A",
+      inode: "341125",
+    })
+    expect(rows[1]).toEqual({
+      localAddress: "0100007F",
+      localPort: 40722,
+      remoteAddress: "0100007F",
+      remotePort: 49572,
+      state: "01",
+      inode: "341126",
+    })
+    expect(rows[2]).toEqual({
+      localAddress: "0100007F",
+      localPort: 49573,
+      remoteAddress: "0100007F",
+      remotePort: 40722,
+      state: "01",
+      inode: "341127",
+    })
   })
 
   test("skips the header line and malformed lines", () => {
@@ -65,7 +87,14 @@ describe("parseProcNet", () => {
 
 describe("findListenPorts", () => {
   const rows = (ports: Array<[number, string, string]>): ProcNetRow[] =>
-    ports.map(([localPort, state, inode]) => ({ localPort, state, inode }))
+    ports.map(([localPort, state, inode]) => ({
+      localAddress: "0100007F",
+      localPort,
+      remoteAddress: "00000000",
+      remotePort: 0,
+      state,
+      inode,
+    }))
 
   test("returns only LISTEN ports owned by this process", () => {
     const all = rows([
@@ -93,20 +122,60 @@ describe("findListenPorts", () => {
 // ─── countEstablishedClients ─────────────────────────────────────────────────
 
 describe("countEstablishedClients", () => {
+  const row = (
+    localPort: number,
+    state: string,
+    inode: string,
+    opts: { localAddress?: string; remoteAddress?: string; remotePort?: number } = {},
+  ): ProcNetRow => ({
+    localAddress: opts.localAddress ?? "0100007F",
+    localPort,
+    remoteAddress: opts.remoteAddress ?? "0100007F",
+    remotePort: opts.remotePort ?? 50000,
+    state,
+    inode,
+  })
+
   test("counts ESTABLISHED sockets on service ports only", () => {
     const rows: ProcNetRow[] = [
-      { localPort: 49374, state: "0A", inode: "1" }, // LISTEN — not a client
-      { localPort: 49374, state: "01", inode: "2" }, // attached client #1
-      { localPort: 49374, state: "01", inode: "3" }, // attached client #2
-      { localPort: 49374, state: "08", inode: "4" }, // CLOSE_WAIT — gone
-      { localPort: 54321, state: "01", inode: "5" }, // outbound — not a client
+      row(49374, "0A", "1", { remotePort: 0 }), // LISTEN — not a client
+      row(49374, "01", "2"), // attached client #1
+      row(49374, "01", "3", { remotePort: 50001 }), // attached client #2
+      row(49374, "08", "4"), // CLOSE_WAIT — gone
+      row(54321, "01", "5"), // outbound — not a client
     ]
     expect(countEstablishedClients(rows, new Set([49374]))).toBe(2)
   })
 
   test("returns 0 when no listen ports are known", () => {
-    const rows: ProcNetRow[] = [{ localPort: 49374, state: "01", inode: "2" }]
+    const rows: ProcNetRow[] = [row(49374, "01", "2")]
     expect(countEstablishedClients(rows, new Set())).toBe(0)
+  })
+
+  test("excludes connections this process opened to itself", () => {
+    const own = new Set(["1", "2", "3", "4", "5"])
+    const rows: ProcNetRow[] = [
+      row(49374, "0A", "1", { remotePort: 0 }),
+      // self keep-alive: server accepted side + client outbound side
+      row(49374, "01", "2", { remotePort: 54016 }),
+      row(54016, "01", "3", { remotePort: 49374 }),
+      // real external client: only server side is owned by this process
+      row(49374, "01", "4", { remotePort: 50100 }),
+      row(50100, "01", "5", { remotePort: 49374 }),
+    ]
+
+    // The external client's outbound row has inode 5, but is not owned by us.
+    const ownWithoutPeer = new Set(["1", "2", "3", "4"])
+    expect(countEstablishedClients(rows, new Set([49374]), ownWithoutPeer)).toBe(1)
+    expect(countEstablishedClients(rows, new Set([49374]), own)).toBe(0)
+  })
+
+  test("selectClientListenPorts ignores auxiliary plugin listeners", () => {
+    const ports = new Set([4517, 49374])
+    expect(selectClientListenPorts(ports, 49374)).toEqual(new Set([49374]))
+    // Falls back to all owned ports when the hint is not ours.
+    expect(selectClientListenPorts(ports, 9999)).toEqual(ports)
+    expect(selectClientListenPorts(ports)).toEqual(ports)
   })
 })
 
@@ -306,6 +375,7 @@ describe("macOS lsof parsing", () => {
     "COMMAND   PID USER   FD   TYPE             DEVICE SIZE/OFF NODE NAME",
     "opencode  111 user   20u  IPv4 0x1234567890abcdef      0t0  TCP 127.0.0.1:4096 (LISTEN)",
     "opencode  111 user   21u  IPv6 0x1234567890abcdef      0t0  TCP [::1]:4096 (LISTEN)",
+    "opencode  111 user   29u  IPv4 0x1234567890abcdef      0t0  TCP 127.0.0.1:4517 (LISTEN)",
   ].join("\n")
 
   const establishedOutput = [
@@ -314,27 +384,39 @@ describe("macOS lsof parsing", () => {
     "opencode  111 user   23u  IPv4 0x1234567890abcdef      0t0  TCP 127.0.0.1:4096->127.0.0.1:50101 (ESTABLISHED)",
     "opencode  111 user   24u  IPv4 0x1234567890abcdef      0t0  TCP 127.0.0.1:50102->127.0.0.1:443 (ESTABLISHED)",
     "opencode  111 user   25u  IPv6 0x1234567890abcdef      0t0  TCP [::1]:4096->[::1]:50103 (ESTABLISHED)",
+    // self-connection pair owned by the same process
+    "opencode  111 user   26u  IPv4 0x1234567890abcdef      0t0  TCP 127.0.0.1:4096->127.0.0.1:50104 (ESTABLISHED)",
+    "opencode  111 user   27u  IPv4 0x1234567890abcdef      0t0  TCP 127.0.0.1:50104->127.0.0.1:4096 (ESTABLISHED)",
+    // connection to an auxiliary plugin listener (4517)
+    "opencode  111 user   28u  IPv4 0x1234567890abcdef      0t0  TCP 127.0.0.1:4517->127.0.0.1:60100 (ESTABLISHED)",
   ].join("\n")
 
   test("parses listen ports", () => {
-    expect(parseLsofListenPorts(listenOutput)).toEqual(new Set([4096, 4096]))
+    expect(parseLsofListenPorts(listenOutput)).toEqual(new Set([4096, 4517]))
     expect(parseLsofListenPorts("")).toEqual(new Set())
   })
 
-  test("counts only established rows whose local port is a listen port", () => {
+  test("counts only established rows whose local port is a listen port and excludes self-connections", () => {
     expect(countLsofEstablished(establishedOutput, new Set([4096]))).toBe(3)
+  })
+
+  test("ignores auxiliary listener ports not in the listen set", () => {
+    expect(countLsofEstablished(establishedOutput, new Set([4096, 4517]))).toBe(4)
   })
 
   test("dispatches to the macOS probe", async () => {
     const exec = async (_file: string, args: string[]) =>
       args.includes("-sTCP:LISTEN") ? listenOutput : establishedOutput
 
-    expect(await countAttachedClients("darwin", exec)).toBe(3)
+    expect(await countAttachedClients({ platform: "darwin", execImpl: exec })).toBe(4)
+    expect(
+      await countAttachedClients({ platform: "darwin", execImpl: exec, servicePort: 4096 }),
+    ).toBe(3)
   })
 
   test("returns null when the process has no listen socket", async () => {
     const exec = async () => ""
-    expect(await countAttachedClients("darwin", exec)).toBeNull()
+    expect(await countAttachedClients({ platform: "darwin", execImpl: exec })).toBeNull()
   })
 })
 
@@ -348,28 +430,53 @@ describe("Windows netstat parsing", () => {
     `  TCP    127.0.0.1:4096         127.0.0.1:50100        ESTABLISHED     ${pid}`,
     `  TCP    127.0.0.1:4096         127.0.0.1:50101        ESTABLISHED     ${pid}`,
     `  TCP    127.0.0.1:50200        127.0.0.1:443          ESTABLISHED     ${pid}`,
+    `  TCP    127.0.0.1:4096         127.0.0.1:50104        ESTABLISHED     ${pid}`,
+    `  TCP    127.0.0.1:50104        127.0.0.1:4096         ESTABLISHED     ${pid}`,
+    `  TCP    127.0.0.1:4517         0.0.0.0:0              LISTENING       ${pid}`,
+    `  TCP    127.0.0.1:4517         127.0.0.1:60100        ESTABLISHED     ${pid}`,
     "  TCP    127.0.0.1:53000        127.0.0.1:4096         ESTABLISHED     999",
   ].join("\r\n")
 
   test("parses rows and ignores headers", () => {
     const rows = parseNetstat(output)
-    expect(rows).toHaveLength(5)
-    expect(rows[0]).toEqual({ localPort: 4096, state: "LISTENING", pid })
-    expect(rows[4]).toEqual({ localPort: 53000, state: "ESTABLISHED", pid: 999 })
+    expect(rows).toHaveLength(9)
+    expect(rows[0]).toEqual({
+      localAddress: "0.0.0.0",
+      localPort: 4096,
+      remoteAddress: "0.0.0.0",
+      remotePort: 0,
+      state: "LISTENING",
+      pid,
+    })
+    expect(rows[8]).toEqual({
+      localAddress: "127.0.0.1",
+      localPort: 53000,
+      remoteAddress: "127.0.0.1",
+      remotePort: 4096,
+      state: "ESTABLISHED",
+      pid: 999,
+    })
   })
 
-  test("counts established rows owned by the process on its listen ports", () => {
-    expect(countNetstatClients(parseNetstat(output), pid)).toBe(2)
+  test("counts established rows owned by the process on its listen ports, excluding self-connections", () => {
+    expect(countNetstatClients(parseNetstat(output), pid)).toBe(3)
+  })
+
+  test("ignores auxiliary listener ports when a service port is given", () => {
+    expect(countNetstatClients(parseNetstat(output), pid, 4096)).toBe(2)
+    expect(countNetstatClients(parseNetstat(output), pid, 4517)).toBe(1)
   })
 
   test("dispatches to the Windows probe", async () => {
     const exec = async () => output
-    expect(await countAttachedClients("win32", exec)).toBe(2)
+    expect(
+      await countAttachedClients({ platform: "win32", execImpl: exec, servicePort: 4096 }),
+    ).toBe(2)
   })
 
   test("returns null when netstat has no listen socket for this process", async () => {
     const exec = async () => "Active Connections\r\n"
-    expect(await countAttachedClients("win32", exec)).toBeNull()
+    expect(await countAttachedClients({ platform: "win32", execImpl: exec })).toBeNull()
   })
 })
 
@@ -380,7 +487,7 @@ describe("unsupported platforms", () => {
       called = true
       return ""
     }
-    expect(await countAttachedClients("freebsd", exec)).toBeNull()
+    expect(await countAttachedClients({ platform: "freebsd", execImpl: exec })).toBeNull()
     expect(called).toBe(false)
   })
 })
