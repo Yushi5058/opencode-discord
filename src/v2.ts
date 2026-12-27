@@ -33,6 +33,7 @@
  * under the MIT license.
  */
 import { OpenCodeDiscordPresence } from "./plugin.js"
+import { readRegisteredServiceUrl } from "./utils/service-url.js"
 
 /** Stable plugin identifier reported to OpenCode V2. */
 export const PLUGIN_ID = "opencode-discord-presence"
@@ -331,20 +332,35 @@ export function runSerialized<T>(entry: EngineEntry, task: () => Promise<T>): Pr
   return result
 }
 
-function createEngine(ctx: V2Context): Promise<V1Handlers> {
+async function createEngine(ctx: V2Context): Promise<V1Handlers> {
   const directory = ctx.location.directory
   const debug = process.env.OPENCODE_DISCORD_DEBUG === "true"
+  const contextServerUrl = (ctx as V2Context & { serverUrl?: URL | string }).serverUrl
+  const serverUrl =
+    toUrl(contextServerUrl) ??
+    toUrl(await readRegisteredServiceUrl()) ??
+    new URL("http://127.0.0.1")
   const pluginInput = {
     directory,
     worktree: directory,
     project: ctx.location.project ?? { id: "", directory, worktree: directory },
     client: createClientShim(ctx, debug),
-    serverUrl: new URL("http://127.0.0.1"),
+    serverUrl,
     experimental_workspace: { register() {} },
     $: undefined,
   } as unknown as Parameters<typeof OpenCodeDiscordPresence>[0]
 
-  return OpenCodeDiscordPresence(pluginInput).then((handlers) => handlers as V1Handlers)
+  const handlers = await OpenCodeDiscordPresence(pluginInput)
+  return handlers as V1Handlers
+}
+
+function toUrl(value: URL | string | undefined): URL | undefined {
+  if (!value) return undefined
+  try {
+    return value instanceof URL ? value : new URL(value)
+  } catch {
+    return undefined
+  }
 }
 
 /** Borrow the process-wide engine, creating it on first use. */
